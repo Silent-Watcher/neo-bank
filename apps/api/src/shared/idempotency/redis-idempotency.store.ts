@@ -26,6 +26,9 @@ const ACQUIRE_REPLY_COMPLETED = 2;
 const MALFORMED_RECORD_ERROR =
   'Idempotency record is unreadable (missing or malformed stored data).';
 const UNEXPECTED_REPLY_ERROR = 'Unexpected Redis idempotency script reply.';
+// ENR-SEC-017 fix: distinct error when Lua detects fingerprint collision on takeover.
+const FINGERPRINT_COLLISION_ERROR =
+  'Idempotency key fingerprint collision: a different operation is trying to take over this record.';
 
 // One atomic acquire (ADR-039): create the in-flight lock when no valid
 // record exists, report a live in-flight lock or a completed record, and take
@@ -42,6 +45,8 @@ const UNEXPECTED_REPLY_ERROR = 'Unexpected Redis idempotency script reply.';
 // ARGV[3] = lock TTL in whole milliseconds
 // Returns: {1} acquired (created or taken over), {0, fp} live in-flight,
 // {2, fp, resp} completed.
+// ENR-SEC-017 fix: on takeover of expired lock/record, verify fingerprint
+// matches the old one; if different, reject (indicates HMAC collision).
 const ACQUIRE_SCRIPT = `
 local state = redis.call('HGET', KEYS[1], 'state')
 if not state then
@@ -63,6 +68,14 @@ end
 -- Expired lock or record: take over as a fresh in-flight lock. The write
 -- runs under the same script execution that observed the expiry, so of any
 -- number of concurrent takers exactly one wins.
+-- ENR-SEC-017 fix: verify fingerprint matches the expired record's fingerprint
+-- to detect HMAC collision (different operations for same scope+key).
+local oldFp = redis.call('HGET', KEYS[1], 'fp')
+if oldFp and oldFp ~= ARGV[2] then
+  -- Fingerprint collision: different operation trying to take over this key.
+  -- Reject instead of silently overwriting.
+  return redis.error_reply('idempotency-fingerprint-collision')
+end
 redis.call('HSET', KEYS[1], 'state', 'in-flight', 'fp', ARGV[2], 'owner', ARGV[1])
 redis.call('HDEL', KEYS[1], 'resp')
 redis.call('PEXPIRE', KEYS[1], ARGV[3])
@@ -244,38 +257,49 @@ export class RedisIdempotencyStore implements IdempotencyStore {
     fingerprint: string,
     lockTtl: number,
   ): Promise<IdempotencyAcquireResult> {
-    const result: unknown = await this.client.idempotencyAcquire(
-      idempotencyRecordKey(key),
-      owner,
-      fingerprint,
-      wholeMilliseconds(lockTtl),
-    );
+    try {
+      const result: unknown = await this.client.idempotencyAcquire(
+        idempotencyRecordKey(key),
+        owner,
+        fingerprint,
+        wholeMilliseconds(lockTtl),
+      );
 
-    if (!Array.isArray(result) || result.length < 1 || result.length > 3) {
+      if (!Array.isArray(result) || result.length < 1 || result.length > 3) {
+        throw new Error(UNEXPECTED_REPLY_ERROR);
+      }
+      const [reply, storedFingerprint, storedResponse] = result;
+
+      if (reply === ACQUIRE_REPLY_ACQUIRED) {
+        return { state: 'acquired' };
+      }
+      if (reply === ACQUIRE_REPLY_IN_FLIGHT) {
+        if (typeof storedFingerprint !== 'string') {
+          throw new Error(MALFORMED_RECORD_ERROR);
+        }
+        return { state: 'in-flight', fingerprint: storedFingerprint };
+      }
+      if (reply === ACQUIRE_REPLY_COMPLETED) {
+        if (typeof storedFingerprint !== 'string' || typeof storedResponse !== 'string') {
+          throw new Error(MALFORMED_RECORD_ERROR);
+        }
+        return {
+          state: 'completed',
+          fingerprint: storedFingerprint,
+          response: parseStoredPayload(storedResponse),
+        };
+      }
       throw new Error(UNEXPECTED_REPLY_ERROR);
-    }
-    const [reply, storedFingerprint, storedResponse] = result;
-
-    if (reply === ACQUIRE_REPLY_ACQUIRED) {
-      return { state: 'acquired' };
-    }
-    if (reply === ACQUIRE_REPLY_IN_FLIGHT) {
-      if (typeof storedFingerprint !== 'string') {
-        throw new Error(MALFORMED_RECORD_ERROR);
+    } catch (error) {
+      // ENR-SEC-017 fix: fingerprint collision detected by the Lua script
+      // means a different operation is trying to take over this key. Surface
+      // as a distinct error so the idempotency layer can reject the request
+      // instead of silently overwriting the expired record.
+      if (error instanceof Error && error.message.includes('idempotency-fingerprint-collision')) {
+        throw new Error(FINGERPRINT_COLLISION_ERROR);
       }
-      return { state: 'in-flight', fingerprint: storedFingerprint };
+      throw error;
     }
-    if (reply === ACQUIRE_REPLY_COMPLETED) {
-      if (typeof storedFingerprint !== 'string' || typeof storedResponse !== 'string') {
-        throw new Error(MALFORMED_RECORD_ERROR);
-      }
-      return {
-        state: 'completed',
-        fingerprint: storedFingerprint,
-        response: parseStoredPayload(storedResponse),
-      };
-    }
-    throw new Error(UNEXPECTED_REPLY_ERROR);
   }
 
   async complete(

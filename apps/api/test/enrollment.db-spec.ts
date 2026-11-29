@@ -14,8 +14,8 @@ import {
   ENROLLMENT_STATUSES,
   ENROLLMENT_TTL_MS,
 } from '#modules/enrollments/enrollments.enums.js';
-import { EnrollmentStateMachine } from '#modules/enrollments/enrollment-state-machine.service.js';
-import { EnrollmentStateMachineError } from '#modules/enrollments/enrollment-state-machine.error.js';
+import { EnrollmentStateMachine } from '#modules/enrollments/services/enrollment-state-machine.service.js';
+import { EnrollmentStateMachineError } from '#modules/enrollments/services/enrollment-state-machine.error.js';
 
 import { createProbeApp } from './create-probe-app.js';
 import { startTestPostgres } from './testcontainers.js';
@@ -518,7 +518,7 @@ describe('Lazy expiration persistence (master prompt §11.1)', () => {
       expiresAt: new Date(Date.now() - 60_000),
     });
     await em.flush();
-    const apply = vi.fn();
+    const apply = vi.fn<() => void>();
 
     // Act
     expect(() =>
@@ -597,12 +597,14 @@ describe('Optimistic locking through the state machine (master prompt §11.2)', 
     // VersionConflict; any other failure would surface unchanged.
     expect(caught).toBeDefined();
     expect(() => mapOptimisticLockError(caught, 'conflict detail')).toThrowError(AppHttpException);
+    let mappedError: Error | null = null;
     try {
       mapOptimisticLockError(caught, 'conflict detail');
     } catch (error) {
-      if (!(error instanceof AppHttpException)) throw error;
-      expect(error.code).toBe(ErrorCode.VersionConflict);
+      mappedError = error as Error;
     }
+    expect(mappedError).toBeInstanceOf(AppHttpException);
+    expect((mappedError as AppHttpException).code).toBe(ErrorCode.VersionConflict);
     await app.close();
   });
 });

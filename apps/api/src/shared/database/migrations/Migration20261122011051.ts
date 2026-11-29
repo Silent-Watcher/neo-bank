@@ -29,10 +29,10 @@ export class Migration20261122011051 extends Migration {
       `alter table "enrollments" add constraint "enrollments_first_name_length" check (char_length(first_name) <= 50);`,
     );
     this.addSql(
-      `alter table "enrollments" add constraint "enrollments_username_format" check (username ~ '^[a-z0-9._-]{3,30}\$');`,
+      `alter table "enrollments" add constraint "enrollments_username_format" check (username ~ '^[a-z0-9._-]{3,30}$');`,
     );
     this.addSql(
-      `alter table "enrollments" add constraint "enrollments_national_code_format" check (national_code ~ '^[0-9]{10}\$');`,
+      `alter table "enrollments" add constraint "enrollments_national_code_format" check (national_code ~ '^[0-9]{10}$');`,
     );
   }
 

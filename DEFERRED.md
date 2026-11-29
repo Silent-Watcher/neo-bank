@@ -186,12 +186,12 @@ original task requirements and must be addressed in future work.
 
 ## Mandated by the Enrollment Step Submission APIs Phase (_064, master prompt §12 Phase 6)
 
-### 1. BOLA Exposure on Step-Submission Endpoints (Security — Deferred by Developer)
+### 1. BOLA Exposure on Step-Submission Endpoints (Security — **Resolved**)
 
 **Origin**: master prompt §12 Phase 6 "Authorization Deferral" + security review of _064 (Wave 37 finding SEC-01, 2026-11-24, CWE-639) — the eight `POST /api/v1/enrollments/:publicId/step/:step-name` endpoints use `publicId` as the lookup key without ownership verification.
-**Status**: Open — explicitly deferred by the developer (master prompt §13.5). The temporary BOLA exposure is documented here per the master prompt's requirement.
-**Requirement**: Before production exposure of customer-specific Enrollment operations, implement an authentication/authorization guard that verifies the caller possesses the OTP challenge proof for the enrollment's phone number (e.g., a short-lived session token or signed JWT issued on `POST /enrollments/verify`). `publicId` must never be treated as proof of authorization. The guard must run before `EnrollmentStateMachine.executeStep` is invoked, and state-machine errors must never be mapped for unauthenticated/unauthorized callers (DEFERRED _062 #1).
-**Rationale**: Any party with a `publicId` can currently advance, edit, or complete another user's enrollment. UUIDv7 embeds a timestamp; combined with leakage vectors (logs, Referer, shoulder-surfing), this is a real takeover vector. The fix is a separate future feature (Phase 7+), not part of Phase 6.
+**Status**: **Resolved (2026-11-29, Phase 8 / \_068)** — `EnrollmentAuthGuard` with opaque enrollment access tokens (ADR-045, ADR-048) now enforces authorization on all step-submission and progress endpoints. The guard validates the `Authorization: Bearer <token>` header, verifies the token's SHA-256 digest in Redis, checks scopes (`enrollment:advance` for steps, `enrollment:progress` for progress), establishes the enrollment access context via CLS (ADR-048), and the controller's `assertOwnership()` helper ensures the token-bound enrollment `publicId` matches the route parameter — returning 403 (not 500) on mismatch. `publicId` is no longer treated as proof of authorization.
+**Requirement**: (met) Authentication/authorization guard implemented and enforced before `EnrollmentStateMachine.executeStep`. State-machine errors are never mapped for unauthorized callers (guard rejects first).
+**Rationale**: The opaque token issued on `POST /enrollments/verify` (ADR-045) binds the caller to the enrollment's phone number. The five-session limit (ADR-047) and automatic expiration (max 24h, bounded by enrollment `expiresAt`) provide session management without a logout endpoint (ADR-046). The BOLA exposure is closed.
 
 ### 2. Password-Hash Column Bound (Security — Done)
 
@@ -209,12 +209,41 @@ original task requirements and must be addressed in future work.
 
 ---
 
-## How to Use This Registry
+## Mandated by Enrollment Access Token Implementation (ADR-045/046/047/048)
 
-- When starting work on a deferred item, move it from this file to a new ADR proposal (or link to an existing one).
-- Do not delete items — mark them **Done** with a reference to the ADR/commit.
-- If a deferred item is explicitly rejected, mark **Won't Do** with rationale.
-- Review this file at the start of each new feature to see if any deferred work is now relevant.
+### 1. Logout and Manual Enrollment Token Revocation (Security — Deferred)
+
+**Origin**: ADR-046 — The initial enrollment flow relies exclusively on automatic token expiration (24h max, bounded by enrollment expiration). No logout endpoint, no manual revocation, no refresh tokens.
+**Status**: Deferred — Intentional for the initial scope.
+**Requirement**: Future work may add:
+
+- Logout from current device (delete current token)
+- Logout from all devices (delete all tokens for enrollment)
+- Per-device session management API
+  **Rationale**: The enrollment is a short-lived onboarding credential (max 24h). Automatic expiration is sufficient for the initial scope. The absence of logout is intentional, not an omission.
+
+### 2. Cross-Store Atomicity and Recovery (Redis + PostgreSQL) — Deferred
+
+**Origin**: ADR-045, ADR-047 — Token issuance involves OTP consumption (Redis), enrollment creation/retrieval (PostgreSQL), and token storage (Redis). These are not a single distributed transaction.
+**Status**: Deferred — Accepted limitation of the initial design.
+**Requirement**: Future reconciliation design for:
+
+- OTP consumed but token not persisted (response lost)
+- Enrollment created but token issuance fails
+- Redis timeouts with ambiguous write outcomes
+- Orphaned session slots from response loss
+  **Rationale**: The initial implementation handles individual failures safely (fail-closed). The distributed atomicity problem is explicitly deferred per ADR-045/047.
+
+### 3. Response-Loss Recovery Strategy (Reliability — Deferred)
+
+**Origin**: ADR-047 — If HTTP response is lost after token persistence but before client receipt, the token occupies a session slot until natural expiration. Verify is not idempotent and Logout is not implemented.
+**Status**: Deferred — Accepted limitation.
+**Requirement**: Future recovery/reconciliation mechanism for "lost tokens" that consume session capacity.
+**Rationale**: Without logout or idempotent verify, response loss can exhaust the 5-session limit. This is documented in ADR-047.
+
+---
+
+## How to Use This Registry
 
 ---
 
@@ -306,3 +335,21 @@ Per the "Subagent Findings: Persistence, Derived Rules, and Test Integrity" rule
   `.env.example` documents the requiredness; the ONBOARDING env table
   already described it as required. Validation specs updated to the stricter
   contract.
+
+---
+
+## Mandated by Enrollments Security Remediation Phase (_068, ENROLLMENTS_SECURITY_AUDIT_REPORT.md)
+
+### 1. Partial Unique Index Expression Index Evaluation (Performance/Security — Deferred)
+
+**Origin**: ENR-SEC-014 (Medium, 2026-11-29) — the partial unique index `enrollments_phone_active_unique` (`WHERE status <> 'EXPIRED'`) has a brief race window between `expiresAt` passing and lazy expiration executing. An expression index `WHERE status <> 'EXPIRED' OR expires_at < NOW()` would close this window at the database level.
+**Status**: Deferred — requires PostgreSQL 15+ (expression indexes on `NOW()` were not indexable in earlier versions; verify current version supports it).
+**Requirement**: Evaluate PostgreSQL version support for expression indexes with volatile functions (`NOW()`). If supported, create a forward migration adding the expression index predicate. If not, accept the brief (<100ms) race window as the lazy expiration runs on the next request.
+**Rationale**: The current window is small and self-healing (lazy expiration runs on next enrollment request for that phone). An expression index would make the guarantee database-enforced rather than application-timing-dependent, but requires version verification and a new migration.
+
+### 2. Background Expiration Job Implementation (Operational — Deferred)
+
+**Origin**: Master prompt Phase 0 + ENR-SEC-014/DEFERRED _061 #4 — lazy expiration only runs on request; stale `EXPIRED` rows can briefly block new enrollments via the partial unique index race window. A background job is required before production to proactively transition due enrollments to `EXPIRED`.
+**Status**: Open — not yet implemented.
+**Requirement**: Implement a scheduled background job (e.g., via `@nestjs/schedule` or external cron) that periodically scans for `INITIAL`/`IN_PROGRESS` enrollments where `expiresAt < NOW()` and transitions them to `EXPIRED` through the state machine (persisting the transition). Must run frequently enough (e.g., every minute) to keep the race window minimal.
+**Rationale**: The lazy expiration mechanism is correct but reactive; a background job makes the expiration proactive and eliminates the window where an effectively-expired enrollment blocks a new one.

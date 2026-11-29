@@ -23,6 +23,15 @@ export const EXPIRABLE_ENROLLMENT_STATUSES = [
   'IN_PROGRESS',
 ] as const satisfies readonly EnrollmentStatus[];
 
+/**
+ * The incomplete lifecycle statuses as a set: exactly the expirable ones and
+ * exactly the step-receptive ones (CR-02 fix: shared Set for type-safe
+ * membership checks instead of unsafe `as never` casts).
+ */
+export const INCOMPLETE_ENROLLMENT_STATUSES = new Set<EnrollmentStatus>(
+  EXPIRABLE_ENROLLMENT_STATUSES,
+);
+
 export const ENROLLMENT_STEPS = [
   'NATIONAL_CODE',
   'FULL_NAME',
@@ -121,3 +130,15 @@ export const ARGON2_PARALLELISM = 1;
  * generous margin for future parameter or algorithm changes.
  */
 export const PASSWORD_HASH_MAX_LENGTH = 255;
+
+/**
+ * Maximum active enrollment access tokens per enrollment (ADR-047).
+ * REJECT_NEW policy: sixth issuance is rejected, existing tokens are never evicted.
+ */
+export const MAX_ACTIVE_ENROLLMENT_TOKENS = 5;
+
+/**
+ * Maximum token lifetime: 24 hours (absolute, no sliding, no refresh).
+ * Per ADR-045: tokenExpiresAt = min(issuedAt + 24h, enrollment.expiresAt)
+ */
+export const ENROLLMENT_TOKEN_MAX_TTL_MS = 24 * 60 * 60 * 1000;

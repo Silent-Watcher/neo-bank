@@ -11,14 +11,16 @@ describe('enrollmentsEnvSchema', () => {
       const result = enrollmentsEnvSchema.safeParse({ ENROLLMENTS_OTP_HMAC_SECRET: VALID_SECRET });
 
       // Assert
-      expect(result.success).toBe(true);
-      if (result.success) {
-        expect(result.data).toEqual({
-          ENROLLMENTS_MAX_VERIFY_ATTEMPTS: 5,
-          ENROLLMENTS_LOCKOUT_TTL_SECONDS: 900,
-          ENROLLMENTS_OTP_HMAC_SECRET: VALID_SECRET,
-        });
-      }
+      expect(result).toEqual(
+        expect.objectContaining({
+          success: true,
+          data: {
+            ENROLLMENTS_MAX_VERIFY_ATTEMPTS: 5,
+            ENROLLMENTS_LOCKOUT_TTL_SECONDS: 900,
+            ENROLLMENTS_OTP_HMAC_SECRET: VALID_SECRET,
+          },
+        }),
+      );
     });
   });
 

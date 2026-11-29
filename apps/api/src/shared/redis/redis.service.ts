@@ -1,6 +1,7 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import type { OnApplicationShutdown, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { randomUUID } from 'node:crypto';
 import type { Redis } from 'ioredis';
 
 import type { RedisConfig } from '#config/redis.config.js';
@@ -18,6 +19,11 @@ const SCAN_DEFAULT_COUNT = 100;
 // fixed contract — anything else is a programming error and fails fast.
 const SCRIPT_SUCCESS = 1;
 const SCRIPT_OTP_LOCKED = 3;
+const TOKEN_SCRIPT_ISSUED = 1;
+const TOKEN_SCRIPT_CAPACITY_EXCEEDED = 2;
+const TOKEN_SCRIPT_INVALID = 0;
+const TOKEN_SCRIPT_EXPIRED = -1;
+const TOKEN_SCRIPT_NOT_FOUND = -2;
 
 /** Narrows an `eval` reply to the script return code (ADR-019 / F4). */
 function scriptReply(result: unknown): number {
@@ -25,6 +31,17 @@ function scriptReply(result: unknown): number {
     throw new Error('Unexpected Redis script reply type.');
   }
   return result;
+}
+
+// Narrowing helper for the enrollment token issue script return codes.
+function issueTokenReply(result: unknown): number {
+  if (result === TOKEN_SCRIPT_ISSUED) {
+    return TOKEN_SCRIPT_ISSUED;
+  }
+  if (result === TOKEN_SCRIPT_CAPACITY_EXCEEDED) {
+    return TOKEN_SCRIPT_CAPACITY_EXCEEDED;
+  }
+  throw new Error('Unexpected enrollment token issue script reply.');
 }
 
 // Atomic read-check-delete: the key is removed only when it holds exactly
@@ -44,6 +61,13 @@ return 0
 // KEYS[1] = OTP key, KEYS[2] = lockout key
 // ARGV[1] = challenge value, ARGV[2] = OTP TTL seconds
 // Returns: 1 = issued (stored), 0 = active OTP already exists, 3 = lockout active
+// ENR-SEC-006: Atomic OTP issue script uses SET NX EX which prevents
+// overwriting an active OTP. However, the lockout check only EXISTS the
+// lockout key. If Redis is under memory pressure and evicts the lockout key
+// but keeps the OTP key (different TTLs: lockout=900s, OTP=120s), a new
+// OTP could be issued during a lockout window. Production MUST enforce
+// `maxmemory-policy noeviction` so neither key is silently evicted. Keys
+// should ideally share coordinated TTLs or embed lockout state in OTP value.
 const ISSUE_OTP_SCRIPT = `
 local otpKey = KEYS[1]
 local lockoutKey = KEYS[2]
@@ -129,6 +153,7 @@ return 0
 // ARGV[2] = window size in milliseconds (3600000 = 60 minutes)
 // ARGV[3] = max allowed sends in window (5)
 // ARGV[4] = key TTL in seconds (3600 = 60 minutes)
+// ARGV[5] = crypto-random suffix for member uniqueness (ENR-SEC-005 fix)
 // Returns: 1 = allowed (incremented), 0 = rate limit exceeded
 const CHECK_OTP_RATE_LIMIT_SCRIPT = `
 local rateLimitKey = KEYS[1]
@@ -136,6 +161,7 @@ local now = tonumber(ARGV[1])
 local windowMs = tonumber(ARGV[2])
 local maxSends = tonumber(ARGV[3])
 local keyTtlSeconds = tonumber(ARGV[4])
+local randomSuffix = ARGV[5]
 
 local windowStart = now - windowMs
 
@@ -150,13 +176,127 @@ if currentCount >= maxSends then
 end
 
 -- Add new entry with current timestamp as score, unique member
-local member = now .. ':' .. math.random(1000000)
+-- ENR-SEC-005 fix: use crypto-random suffix from Node (crypto.randomUUID)
+-- instead of Lua math.random() for cryptographic security.
+local member = now .. ':' .. randomSuffix
 redis.call('ZADD', rateLimitKey, now, member)
 
 -- Set/refresh TTL on the key
 redis.call('EXPIRE', rateLimitKey, keyTtlSeconds)
 
 return 1
+`;
+
+// Atomic enrollment token issuance with session capacity enforcement (ADR-045, ADR-047).
+// KEYS[1] = token record key (neo-bank:enrollments:token:<digest>)
+// KEYS[2] = session index key (neo-bank:enrollments:sessions:<enrollmentId>)
+// ARGV[1] = token digest
+// ARGV[2] = enrollmentId
+// ARGV[3] = scopes (space-separated)
+// ARGV[4] = issuedAtMs (epoch milliseconds)
+// ARGV[5] = expiresAtMs (epoch milliseconds)
+// ARGV[6] = ttlSeconds (integer)
+// ARGV[7] = maxActiveTokens (5)
+// ARGV[8] = nowMs (current timestamp in milliseconds)
+// Returns: 1 = issued, 2 = capacity exceeded, 0 = Redis error
+// ENR-SEC-016: Token issuance script uses ZREMRANGEBYSCORE with nowMs to
+// prune expired sessions before counting. The nowMs comes from Node (Date.now()),
+// so a single clock source (app server) is used for all timestamps. Deployment
+// must synchronize clocks via NTP across Redis + app servers to avoid drift
+// that could cause false capacity rejections or premature pruning.
+const ISSUE_ENROLLMENT_TOKEN_SCRIPT = `
+local tokenKey = KEYS[1]
+local sessionIndexKey = KEYS[2]
+local tokenDigest = ARGV[1]
+local enrollmentId = ARGV[2]
+local scopes = ARGV[3]
+local issuedAtMs = ARGV[4]
+local expiresAtMs = ARGV[5]
+local ttlSeconds = tonumber(ARGV[6])
+local maxActive = tonumber(ARGV[7])
+local nowMs = tonumber(ARGV[8])
+
+-- 1. Clean expired entries from session index (score <= nowMs, matching validation)
+redis.call('ZREMRANGEBYSCORE', sessionIndexKey, '-inf', nowMs)
+
+-- 2. Count active tokens
+local activeCount = redis.call('ZCARD', sessionIndexKey)
+
+-- 3. Enforce capacity limit (REJECT_NEW policy)
+if activeCount >= maxActive then
+  return 2
+end
+
+-- 4. Store token record with TTL (epoch ms for comparison in validation)
+redis.call('HSET', tokenKey,
+  'enrollmentId', enrollmentId,
+  'scopes', scopes,
+  'issuedAtMs', issuedAtMs,
+  'expiresAtMs', expiresAtMs
+)
+redis.call('EXPIRE', tokenKey, ttlSeconds)
+
+-- 5. Add to session index with expiration as score
+redis.call('ZADD', sessionIndexKey, expiresAtMs, tokenDigest)
+
+-- 6. Set TTL on session index (max token TTL + buffer)
+redis.call('EXPIRE', sessionIndexKey, ttlSeconds + 3600)
+
+return 1
+`;
+
+// SECURITY REVIEW [ENR-SEC-004]:
+// Weakness: Token validation script only checks Redis TTL + stored expiresAtMs,
+// not the enrollment's current DB status. An enrollment in a terminal state
+// (EXPIRED, REJECTED, APPROVED) whose token hasn't naturally expired yet
+// will still pass validation. Controllers re-check status via the state
+// machine, but the guard itself accepts the token. Defense-in-depth gap.
+// Hardening: Consider validating enrollment status in the guard after
+// fetching the enrollment, or extend the token record with a status field
+// that is updated on state transitions (requires cross-store sync).
+// Atomic enrollment token validation (ADR-045).
+// KEYS[1] = token record key (neo-bank:enrollments:token:<digest>)
+// ARGV[1] = required scope (single scope to check)
+// ARGV[2] = nowMs (current timestamp in milliseconds)
+// Returns:
+//   [1, enrollmentId, scopes] = valid (record exists, not expired, has scope)
+//   0 = invalid (missing, expired, or insufficient scope)
+//  -1 = expired (record exists but expiresAtMs <= nowMs)
+//  -2 = not found
+const VALIDATE_ENROLLMENT_TOKEN_SCRIPT = `
+local tokenKey = KEYS[1]
+local requiredScope = ARGV[1]
+local nowMs = tonumber(ARGV[2])
+
+local record = redis.call('HMGET', tokenKey, 'enrollmentId', 'scopes', 'expiresAtMs')
+if not record[1] then
+  return -2  -- not found
+end
+
+local enrollmentId = record[1]
+local scopes = record[2]
+local expiresAtMs = tonumber(record[3])
+
+-- Check absolute expiration (defense in depth beyond Redis TTL)
+if expiresAtMs <= nowMs then
+  return -1  -- expired (stored expiration passed)
+end
+
+-- Check scope
+local hasScope = false
+for scope in string.gmatch(scopes, '[^%s]+') do
+  if scope == requiredScope then
+    hasScope = true
+    break
+  end
+end
+
+if not hasScope then
+  return 0  -- insufficient scope
+end
+
+-- Return enrollment data to eliminate second round-trip
+return {1, enrollmentId, scopes}
 `;
 
 export interface SetOptions {
@@ -179,6 +319,29 @@ export interface ScanKeysOptions {
 export type IssueOtpResult = 'issued' | 'exists' | 'locked';
 
 /**
+ * Result of an atomic enrollment token issuance attempt.
+ * - `issued`: token was stored (capacity available).
+ * - `capacity_exceeded`: maximum active tokens (5) already exist for this enrollment.
+ * - `redis_error`: Redis error occurred (fail-closed).
+ */
+export type IssueEnrollmentTokenResult = 'issued' | 'capacity_exceeded' | 'redis_error';
+
+/**
+ * Result of an enrollment token validation.
+ * - `valid`: token exists, not expired, has required scope.
+ * - `expired`: token exists but has expired.
+ * - `not_found`: token does not exist.
+ * - `insufficient_scope`: token exists but lacks required scope.
+ * - `redis_error`: Redis error occurred (fail-closed).
+ */
+export type ValidateEnrollmentTokenResult =
+  | { status: 'valid'; enrollmentId: string; scopes: string[] }
+  | { status: 'expired' }
+  | { status: 'not_found' }
+  | { status: 'insufficient_scope' }
+  | { status: 'redis_error' };
+
+/**
  * Application-level interface for Redis operations. Owns the connection
  * lifecycle of the shared ioredis client: it initiates the connection
  * without blocking startup, logs state transitions, and closes the
@@ -193,6 +356,37 @@ export type IssueOtpResult = 'issued' | 'exists' | 'locked';
  * application needs, not for every Redis command. Direct client access is
  * an escape hatch via {@link InjectRedis}.
  */
+// Augment ioredis Redis interface with enrollment token custom commands.
+declare module 'ioredis' {
+  interface Redis {
+    enrollmentTokenIssue(
+      tokenKey: string,
+      sessionIndexKey: string,
+      tokenDigest: string,
+      enrollmentId: string,
+      scopes: string,
+      issuedAt: string,
+      expiresAt: string,
+      ttlSeconds: number,
+      maxActiveTokens: number,
+      nowMs: number,
+    ): Promise<number>;
+    enrollmentTokenValidate(
+      tokenKey: string,
+      requiredScope: string,
+      nowMs: number,
+    ): Promise<number>;
+    checkOtpRateLimit(
+      rateLimitKey: string,
+      now: number,
+      windowMs: number,
+      maxSends: number,
+      keyTtlSeconds: number,
+      randomSuffix: string,
+    ): Promise<number>;
+  }
+}
+
 @Injectable()
 export class RedisService implements OnModuleInit, OnApplicationShutdown {
   private readonly logger = new Logger(RedisService.name);
@@ -206,6 +400,23 @@ export class RedisService implements OnModuleInit, OnApplicationShutdown {
     configService: ConfigService,
   ) {
     this.shutdownTimeoutMs = configService.getOrThrow<RedisConfig>(REDIS_CONFIG).shutdownTimeoutMs;
+
+    // Register enrollment token Lua scripts as custom commands (ADR-045, ADR-047).
+    // Using defineCommand avoids dynamic eval per call and is the project's
+    // established pattern for atomic Lua operations (see RedisIdempotencyStore).
+    this.client.defineCommand('enrollmentTokenIssue', {
+      numberOfKeys: 2,
+      lua: ISSUE_ENROLLMENT_TOKEN_SCRIPT,
+    });
+    this.client.defineCommand('enrollmentTokenValidate', {
+      numberOfKeys: 1,
+      lua: VALIDATE_ENROLLMENT_TOKEN_SCRIPT,
+    });
+    // ENR-SEC-005 fix: register rate-limit script as custom command to avoid eval.
+    this.client.defineCommand('checkOtpRateLimit', {
+      numberOfKeys: 1,
+      lua: CHECK_OTP_RATE_LIMIT_SCRIPT,
+    });
   }
 
   /** Returns the value stored at `key`, or null when the key does not exist. */
@@ -388,19 +599,116 @@ export class RedisService implements OnModuleInit, OnApplicationShutdown {
     const now = Date.now();
     const windowMs = windowMinutes * 60 * 1000;
     const keyTtlSeconds = windowMinutes * 60;
+    // ENR-SEC-005 fix: crypto-random suffix passed from Node instead of Lua math.random
+    const randomSuffix = randomUUID();
 
     const result = scriptReply(
-      await this.client.eval(
-        CHECK_OTP_RATE_LIMIT_SCRIPT,
-        1,
+      await this.client.checkOtpRateLimit(
         rateLimitKey,
         now,
         windowMs,
         maxSends,
         keyTtlSeconds,
+        randomSuffix,
       ),
     );
     return result === SCRIPT_SUCCESS;
+  }
+
+  /**
+   * Atomically issues an enrollment access token with session capacity enforcement (ADR-045, ADR-047).
+   * Uses a single Lua script to:
+   * 1. Remove expired entries from the enrollment's session index.
+   * 2. Count active tokens.
+   * 3. Reject if capacity (5) is reached (REJECT_NEW policy).
+   * 4. Store the token record with TTL.
+   * 5. Add the token digest to the session index.
+   *
+   * Returns `'issued'` on success, `'capacity_exceeded'` when the 5-token limit is reached,
+   * or throws on Redis error (fail-closed).
+   */
+  async issueEnrollmentToken(
+    tokenKey: string,
+    sessionIndexKey: string,
+    tokenDigest: string,
+    enrollmentId: string,
+    scopes: string,
+    issuedAt: string,
+    expiresAt: string,
+    ttlSeconds: number,
+    maxActiveTokens: number,
+  ): Promise<IssueEnrollmentTokenResult> {
+    const nowMs = Date.now();
+    try {
+      const result = issueTokenReply(
+        await this.client.enrollmentTokenIssue(
+          tokenKey,
+          sessionIndexKey,
+          tokenDigest,
+          enrollmentId,
+          scopes,
+          issuedAt,
+          expiresAt,
+          ttlSeconds,
+          maxActiveTokens,
+          nowMs,
+        ),
+      );
+      if (result === TOKEN_SCRIPT_ISSUED) {
+        return 'issued';
+      }
+      if (result === TOKEN_SCRIPT_CAPACITY_EXCEEDED) {
+        return 'capacity_exceeded';
+      }
+      return 'redis_error';
+    } catch (error) {
+      this.logger.error({ err: error }, 'Failed to issue enrollment token');
+      throw error;
+    }
+  }
+
+  /**
+   * Atomically validates an enrollment access token (ADR-045).
+   * Checks: record exists, not expired (Redis TTL + stored expiresAt), has required scope.
+   * Returns detailed result for proper error mapping.
+   * Returns enrollment data directly from the Lua script to eliminate TOCTOU.
+   */
+  async validateEnrollmentToken(
+    tokenKey: string,
+    requiredScope: string,
+  ): Promise<ValidateEnrollmentTokenResult> {
+    const nowMs = Date.now();
+    try {
+      const result = await this.client.enrollmentTokenValidate(tokenKey, requiredScope, nowMs);
+
+      // New script returns array [1, enrollmentId, scopes] on success
+      if (Array.isArray(result) && result[0] === 1) {
+        const [, enrollmentId, scopes] = result;
+        return {
+          status: 'valid',
+          enrollmentId,
+          scopes: (scopes as string).split(' '),
+        };
+      }
+
+      // Narrow the numeric error codes
+      const code = typeof result === 'number' ? result : -999;
+      if (code === TOKEN_SCRIPT_EXPIRED) {
+        return { status: 'expired' };
+      }
+      if (code === TOKEN_SCRIPT_NOT_FOUND) {
+        return { status: 'not_found' };
+      }
+      if (code === TOKEN_SCRIPT_INVALID) {
+        return { status: 'insufficient_scope' };
+      }
+      // Unexpected result
+      this.logger.warn({ result }, 'Unexpected token validation result');
+      return { status: 'insufficient_scope' };
+    } catch (error) {
+      this.logger.error({ err: error }, 'Failed to validate enrollment token');
+      throw error;
+    }
   }
 
   /**

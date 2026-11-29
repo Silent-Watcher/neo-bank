@@ -108,7 +108,8 @@ describe('Pino logging (e2e)', () => {
     );
 
     expect(accessLog).toBeDefined();
-    expect((accessLog?.req as { headers: Record<string, unknown> }).headers.authorization).toBe(
+    expect(accessLog!.req).toBeDefined();
+    expect((accessLog!.req as { headers: Record<string, unknown> }).headers.authorization).toBe(
       '[Redacted]',
     );
   });

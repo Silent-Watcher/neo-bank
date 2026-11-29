@@ -19,6 +19,7 @@ vi.mock('#config/env/env.config.js', () => ({
   },
 }));
 
+import { I18nService } from '@nestjs/i18n';
 import { EnrollmentsController } from './enrollments.controller.js';
 
 describe('EnrollmentsController', () => {
@@ -30,7 +31,8 @@ describe('EnrollmentsController', () => {
         .fn<(phoneNumber: string) => Promise<typeof response>>()
         .mockResolvedValue(response),
     };
-    const controller = new EnrollmentsController(enrollmentsService as never);
+    const i18n = { t: vi.fn<() => string>() } as unknown as I18nService;
+    const controller = new EnrollmentsController(enrollmentsService as never, i18n);
 
     // Act
     const result = await controller.requestChallenge({ phoneNumber: '09123456789' });

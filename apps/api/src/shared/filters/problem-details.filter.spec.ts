@@ -40,7 +40,7 @@ function createFilterFixture(
   requestUrl = '/api/v1/hello',
   replyOverrides: { headersSent?: boolean; writableEnded?: boolean } = {},
 ) {
-  const replySend = vi.fn();
+  const replySend = vi.fn<(body: unknown) => void>();
 
   const reply: HttpResponseLike = {
     statusCode: 200,
@@ -61,9 +61,9 @@ function createFilterFixture(
     switchToHttp: () => ({ getRequest: () => request, getResponse: () => reply }),
   } as unknown as ArgumentsHost;
 
-  const logger = { error: vi.fn(), warn: vi.fn() } as unknown as PinoLogger;
+  const logger = { error: vi.fn<() => void>(), warn: vi.fn<() => void>() } as unknown as PinoLogger;
   const i18n = {
-    t: vi.fn(
+    t: vi.fn<(key: string, options?: { args?: Record<string, unknown> }) => string>(
       (key: string, options?: { args?: Record<string, unknown> }) =>
         ENGLISH_MESSAGES[key]?.replace(/\{(\w+)\}/g, (_, name: string) =>
           String(options?.args?.[name]),
@@ -101,7 +101,8 @@ describe('ProblemDetailsFilter', () => {
         code: ErrorCode.NotFound,
       }),
     );
-    const body = replySend.mock.calls[0][0] as Record<string, unknown>;
+    const call0 = replySend.mock.calls[0] ?? [];
+    const body = (call0[0] ?? {}) as Record<string, unknown>;
     expect(body).not.toHaveProperty('message');
     expect(new Date(body.timestamp as string).toISOString()).toBe(body.timestamp);
   });
@@ -183,7 +184,8 @@ describe('ProblemDetailsFilter', () => {
         detail: ENGLISH_MESSAGES['errors.details.idempotencyKeyInUse'],
       }),
     );
-    expect(JSON.stringify(replySend.mock.calls[0][0])).not.toContain(
+    const call0 = replySend.mock.calls[0] ?? [];
+    expect(JSON.stringify(call0[0] ?? {})).not.toContain(
       'this idempotency key is still being processed',
     );
   });
@@ -252,7 +254,8 @@ describe('ProblemDetailsFilter', () => {
         code: ErrorCode.ApplicationError,
       }),
     );
-    const body = replySend.mock.calls[0][0] as Record<string, unknown>;
+    const call0 = replySend.mock.calls[0] ?? [];
+    const body = (call0[0] ?? {}) as Record<string, unknown>;
     expect(JSON.stringify(body)).not.toContain('postgres://secret');
   });
 
@@ -284,7 +287,8 @@ describe('ProblemDetailsFilter', () => {
       'Unhandled exception',
     );
     expect(logger.warn).not.toHaveBeenCalled();
-    const body = replySend.mock.calls[0][0] as Record<string, unknown>;
+    const call0 = replySend.mock.calls[0] ?? [];
+    const body = (call0[0] ?? {}) as Record<string, unknown>;
     expect(JSON.stringify(body)).not.toContain('sensitive-throwable-value');
     expect(body).toEqual(
       expect.objectContaining({

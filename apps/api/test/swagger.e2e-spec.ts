@@ -55,6 +55,7 @@ describe('Swagger (e2e)', () => {
       '/api/v1',
       '/api/v1/enrollments/challenge',
       '/api/v1/enrollments/verify',
+      '/api/v1/enrollments/{publicId}/progress',
       '/api/v1/enrollments/{publicId}/step/birth-date',
       '/api/v1/enrollments/{publicId}/step/full-name',
       '/api/v1/enrollments/{publicId}/step/national-code',

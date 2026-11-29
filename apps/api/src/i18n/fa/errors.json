@@ -2,7 +2,12 @@
   "titles": {
     "applicationError": "خطای برنامه",
     "enrollmentExpired": "ثبت‌نام منقضی شده",
+    "enrollmentSessionLimitExceeded": "محدودیت جلسه نشست به حد خود رسیده",
     "enrollmentStepNotAllowed": "ارسال گام مجاز نیست",
+    "enrollmentTokenExpired": "توکن منقضی شده",
+    "enrollmentTokenInvalid": "توکن نامعتبر",
+    "enrollmentScopeInsufficient": "محدوده توکن ناکافی است",
+    "forbidden": "دسترسی ممنوع",
     "idempotencyKeyInUse": "کلید Idempotency-Key در حال پردازش است",
     "idempotencyKeyInvalid": "کلید Idempotency-Key نامعتبر است",
     "idempotencyKeyRequired": "کلید Idempotency-Key الزامی است",
@@ -12,6 +17,7 @@
     "otpRateLimitExceeded": "تعداد درخواست‌ها بیش از حد مجاز",
     "otpVerificationFailed": "تأیید ناموفق بود",
     "rateLimited": "تعداد درخواست‌ها بیش از حد مجاز",
+    "unauthorized": "غیرمجاز",
     "versionConflict": "تعارض نسخه"
   },
   "details": {
@@ -23,7 +29,14 @@
     "idempotencyKeyInvalid": "کلید Idempotency-Key باید بین 1 تا 255 نویسه قابل چاپ باشد.",
     "idempotencyKeyInUse": "درخواست دیگری با همین کلید Idempotency-Key همچنان در حال پردازش است. پس از گذشت زمان مشخص‌شده در سربرگ Retry-After دوباره تلاش کنید.",
     "idempotencyKeyReused": "این کلید Idempotency-Key پیش‌تر برای درخواست دیگری استفاده شده است. برای هر عملیات جدید باید کلید جدیدی تولید کنید.",
-    "idempotencyRecordUnreadable": "نتیجه ذخیره‌شده برای این کلید Idempotency-Key قابل خواندن نیست؛ این کلید تا پایان مهلت خود محافظت‌شده باقی می‌ماند."
+    "idempotencyRecordUnreadable": "نتیجه ذخیره‌شده برای این کلید Idempotency-Key قابل خواندن نیست؛ این کلید تا پایان مهلت خود محافظت‌شده باقی می‌ماند.",
+    "enrollmentSessionLimitExceeded": "حداکثر جلسه‌های فعال برای این ثبت‌نام به حد خود رسیده است. منتظر انقضای یک جلسه موجود بمانید یا ثبت‌نام را تکمیل کنید.",
+    "enrollmentTokenExpired": "توکن دسترسی ثبت‌نام منقضی شده است. مجدداً OTP را تأیید کنید تا توکن جدیدی دریافت کنید.",
+    "enrollmentTokenInvalid": "توکن دسترسی ثبت‌نام نامعتبر یا ناشناخته است.",
+    "enrollmentScopeInsufficient": "توکن دسترسی ثبت‌نام محدوده‌ی لازم برای این عملیات را ندارد.",
+    "unauthorized": "شناسه‌های احراز هویت نامعتبر یا گم‌شده.",
+    "forbidden": "شما اجازه دسترسی به این منبع را ندارید.",
+    "serviceUnavailable": "سرویس موقتاً در دسترس نیست. لطفاً بعداً دوباره تلاش کنید."
   },
   "status": {
     "badRequest": "درخواست نامعتبر",

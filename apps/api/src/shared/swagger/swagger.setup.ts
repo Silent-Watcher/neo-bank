@@ -37,6 +37,18 @@ export function setupSwagger(app: INestApplication): void {
         default: 'en',
       },
     })
+    // ENR-SEC-021 / Phase 8: EnrollmentToken bearer scheme for protected endpoints.
+    // Opaque token (32 random bytes, SHA-256 digest in Redis) — not a JWT.
+    .addBearerAuth(
+      {
+        type: 'http',
+        scheme: 'bearer',
+        bearerFormat: 'opaque',
+        description:
+          'Enrollment access token (opaque, 43-char Base64URL). Obtained from POST /api/v1/enrollments/verify.',
+      },
+      'EnrollmentToken',
+    )
     .build();
 
   const document = applyConditionalGetDocumentation(SwaggerModule.createDocument(app, config));

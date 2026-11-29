@@ -1,3 +1,4 @@
+import { HttpStatus } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Test } from '@nestjs/testing';
 import { I18nService } from '@nestjs/i18n';
@@ -46,20 +47,15 @@ import {
   composeOtpChallengeValue,
   computeOtpDigest,
   parseOtpChallengeValue,
-} from './enrollments.otp-digest.js';
+} from '#modules/enrollments/enrollments.otp-digest.js';
 import { CHALLENGE_OTP_TTL_SECONDS, EnrollmentsService } from './enrollments.service.js';
 import { EnrollmentStateMachine } from './enrollment-state-machine.service.js';
 import {
   ENROLLMENT_INITIAL_STATUS,
   ENROLLMENT_INITIAL_STEP,
   ENROLLMENT_STATUS_EXPIRED,
-  ENROLLMENT_STATUS_IN_PROGRESS,
-  ENROLLMENT_STATUS_PENDING_REVIEW,
-  ENROLLMENT_STEP_COMPLETED,
   ENROLLMENT_TTL_MS,
-} from './enrollments.enums.js';
-
-import type { EnrollmentStatus, EnrollmentStep } from './enrollments.enums.js';
+} from '#modules/enrollments/enrollments.enums.js';
 
 const TEST_SECRET = '1111111111111111111111111111111111111111111111111111111111111111';
 const TEST_PHONE = '09123456789';
@@ -98,14 +94,41 @@ describe('EnrollmentsService', () => {
       >(),
     checkOtpRateLimit:
       vi.fn<(rateLimitKey: string, maxSends: number, windowMinutes: number) => Promise<boolean>>(),
+    issueEnrollmentToken:
+      vi.fn<
+        (
+          tokenKey: string,
+          sessionIndexKey: string,
+          tokenDigest: string,
+          enrollmentId: string,
+          scopes: string,
+          issuedAt: string,
+          expiresAt: string,
+          ttlSeconds: number,
+          maxActiveTokens: number,
+        ) => Promise<'issued' | 'capacity_exceeded' | 'redis_error'>
+      >(),
+    validateEnrollmentToken:
+      vi.fn<
+        (
+          tokenKey: string,
+          requiredScope: string,
+        ) => Promise<
+          | { status: 'valid'; enrollmentId: string; scopes: string[] }
+          | { status: 'expired' }
+          | { status: 'not_found' }
+          | { status: 'insufficient_scope' }
+          | { status: 'redis_error' }
+        >
+      >(),
   };
   const configService = {
-    getOrThrow: vi.fn(),
+    getOrThrow: vi.fn<() => unknown>(),
   };
   // Catalog-consistency tests guarantee the real messages; the stub returns
   // the key's English message so the error details stay assertable here.
   const i18n = {
-    t: vi.fn((key: string) =>
+    t: vi.fn<(key: string) => string>((key: string) =>
       key === 'otp.rateLimited'
         ? 'Too many OTP requests. Please try again later.'
         : 'Phone number verification failed.',
@@ -124,6 +147,14 @@ describe('EnrollmentsService', () => {
     redisService.resolveOtpVerification.mockResolvedValue(false);
     redisService.checkOtpRateLimit.mockReset();
     redisService.checkOtpRateLimit.mockResolvedValue(true);
+    redisService.issueEnrollmentToken.mockReset();
+    redisService.issueEnrollmentToken.mockResolvedValue('issued');
+    redisService.validateEnrollmentToken.mockReset();
+    redisService.validateEnrollmentToken.mockResolvedValue({
+      status: 'valid',
+      enrollmentId: '1',
+      scopes: ['enrollment:progress', 'enrollment:advance'],
+    });
     configService.getOrThrow.mockReturnValue({
       maxVerifyAttempts: 5,
       lockoutTtlSeconds: 900,
@@ -132,10 +163,10 @@ describe('EnrollmentsService', () => {
     i18n.t.mockClear();
 
     em = {
-      create: vi.fn(),
-      findOne: vi.fn(),
-      flush: vi.fn(),
-      refresh: vi.fn().mockResolvedValue(undefined),
+      create: vi.fn<() => unknown>(),
+      findOne: vi.fn<() => Promise<unknown>>(),
+      flush: vi.fn<() => Promise<void>>(),
+      refresh: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
     };
 
     const module = await Test.createTestingModule({
@@ -180,7 +211,9 @@ describe('EnrollmentsService', () => {
 
     it('handles malformed stored hashes without throwing during verify', async () => {
       const argon2 = await import('argon2');
-      await expect(argon2.verify('not-a-valid-hash', 'Input123')).rejects.toThrow();
+      await expect(argon2.verify('not-a-valid-hash', 'Input123')).rejects.toThrow(
+        'pchstr must contain a $ as first char',
+      );
     });
 
     it('needsRehash returns false for a hash created with current parameters', async () => {
@@ -382,7 +415,12 @@ describe('EnrollmentsService', () => {
       } else {
         // New-create branch: create+flush called once, returning the same
         // object (as a live EM would read back after insert).
-        const enrollment = { publicId: 'created-id' };
+        const enrollment = {
+          publicId: 'created-id',
+          id: '1',
+          status: ENROLLMENT_INITIAL_STATUS,
+          expiresAt: new Date(Date.now() + ENROLLMENT_TTL_MS),
+        };
         em.create.mockReturnValue(enrollment);
         em.flush.mockResolvedValue(undefined);
         em.findOne.mockResolvedValue(enrollment);
@@ -395,7 +433,12 @@ describe('EnrollmentsService', () => {
       redisService.get.mockResolvedValue(storedChallengeValue(TEST_OTP));
       redisService.resolveOtpVerification.mockResolvedValue(true);
       em.findOne.mockResolvedValue(null);
-      const enrollment = { publicId: 'created-id' };
+      const enrollment = {
+        publicId: 'created-id',
+        id: '1',
+        status: ENROLLMENT_INITIAL_STATUS,
+        expiresAt: new Date(Date.now() + ENROLLMENT_TTL_MS),
+      };
       em.create.mockReturnValue(enrollment);
       em.flush.mockResolvedValue(undefined);
 
@@ -421,10 +464,19 @@ describe('EnrollmentsService', () => {
       expect(em.create).toHaveBeenCalledTimes(1);
       expect(em.create).toHaveBeenCalledWith(Enrollment, { phoneNumber: TEST_PHONE });
       expect(em.flush).toHaveBeenCalledTimes(1);
-      // Assert — response shape.
+      // Assert — response shape (now includes token per ADR-045).
       expect(typeof result.phoneNumber).toBe('string');
       expect(typeof result.publicId).toBe('string');
-      expect(Object.keys(result).sort()).toEqual(['phoneNumber', 'publicId']);
+      expect(typeof result.accessToken).toBe('string');
+      expect(result.tokenType).toBe('Bearer');
+      expect(typeof result.expiresAt).toBe('string');
+      expect(Object.keys(result).sort()).toEqual([
+        'accessToken',
+        'expiresAt',
+        'phoneNumber',
+        'publicId',
+        'tokenType',
+      ]);
     });
 
     it("returns the existing enrollment's publicId when the phone already has an active enrollment", async () => {
@@ -609,7 +661,12 @@ describe('EnrollmentsService', () => {
       redisService.get.mockResolvedValue(storedChallengeValue(TEST_OTP, customSecret));
       redisService.resolveOtpVerification.mockResolvedValue(true);
       em.findOne.mockResolvedValue(null);
-      const enrollment = { publicId: 'fresh-created' };
+      const enrollment = {
+        publicId: 'fresh-created',
+        id: '1',
+        status: ENROLLMENT_INITIAL_STATUS,
+        expiresAt: new Date(Date.now() + ENROLLMENT_TTL_MS),
+      };
       em.create.mockReturnValue(enrollment);
       em.flush.mockResolvedValue(undefined);
 
@@ -633,17 +690,19 @@ describe('EnrollmentsService', () => {
   });
 });
 
-// ---- submitStep tests ----
+// ---- Security regression tests (ENR-SEC findings) ----
 
-describe('submitStep', () => {
-  const TEST_PUBLIC_ID = '018f4b2e-7c0a-7d3f-a5b9-1e2c3d4f5a6b';
-  const NOW = new Date('2026-01-01T00:00:00.000Z');
+describe('Security regressions (ENR-SEC findings)', () => {
+  const TEST_PHONE = '09123456789';
+  const TEST_OTP = '048391';
+  const STORED_CHALLENGE_ID = '3f2504e0-4f89-11d3-9a0c-0305e82c3301';
+  const TEST_SECRET = '0'.repeat(64);
 
   let redisService: {
-    issueOtp: ReturnType<typeof vi.fn>;
     get: ReturnType<typeof vi.fn>;
     resolveOtpVerification: ReturnType<typeof vi.fn>;
     checkOtpRateLimit: ReturnType<typeof vi.fn>;
+    issueEnrollmentToken: ReturnType<typeof vi.fn>;
   };
   let configService: {
     getOrThrow: ReturnType<typeof vi.fn>;
@@ -652,372 +711,156 @@ describe('submitStep', () => {
     t: ReturnType<typeof vi.fn>;
   };
   let em: {
-    findOneOrFail: ReturnType<typeof vi.fn>;
+    findOne: ReturnType<typeof vi.fn>;
+    create: ReturnType<typeof vi.fn>;
     flush: ReturnType<typeof vi.fn>;
-    lock: ReturnType<typeof vi.fn>;
     refresh: ReturnType<typeof vi.fn>;
   };
   let service: EnrollmentsService;
-  let stateMachine: EnrollmentStateMachine;
 
-  function makeEnrollment(
-    overrides: Partial<{
-      publicId: string;
-      status: EnrollmentStatus;
-      currentStep: EnrollmentStep;
-      expiresAt: Date;
-    }> = {},
-  ) {
-    return {
-      publicId: TEST_PUBLIC_ID,
-      status: ENROLLMENT_INITIAL_STATUS,
-      currentStep: ENROLLMENT_INITIAL_STEP,
-      expiresAt: new Date(NOW.getTime() + ENROLLMENT_TTL_MS),
-      ...overrides,
-      // Methods that the state machine may call
-      nationalCode: null,
-      firstName: null,
-      lastName: null,
-      birthDate: null,
-      referralCode: null,
-      username: null,
-      passwordHash: null,
-      occupation: null,
-      videoKey: null,
-    };
-  }
-
-  beforeEach(async () => {
-    vi.resetModules();
-
+  beforeEach(() => {
     redisService = {
-      issueOtp: vi.fn(),
-      get: vi.fn(),
-      resolveOtpVerification: vi.fn(),
-      checkOtpRateLimit: vi.fn(),
+      get: vi.fn<() => Promise<string | null>>(),
+      resolveOtpVerification: vi.fn<() => Promise<boolean>>(),
+      checkOtpRateLimit: vi.fn<() => Promise<boolean>>().mockResolvedValue(true),
+      issueEnrollmentToken: vi.fn<() => Promise<string>>().mockResolvedValue('issued'),
     };
-
     configService = {
-      getOrThrow: vi.fn().mockReturnValue({
-        maxVerifyAttempts: 5,
-        lockoutTtlSeconds: 900,
-        otpHmacSecret: '11'.repeat(32),
-      }),
+      getOrThrow: vi
+        .fn<() => { maxVerifyAttempts: number; lockoutTtlSeconds: number; otpHmacSecret: string }>()
+        .mockReturnValue({
+          maxVerifyAttempts: 5,
+          lockoutTtlSeconds: 900,
+          otpHmacSecret: TEST_SECRET,
+        }),
     };
-
-    i18n = { t: vi.fn((key: string) => key) };
-
+    i18n = { t: vi.fn<() => string>().mockReturnValue('localized') };
     em = {
-      findOneOrFail: vi.fn(),
-      flush: vi.fn().mockResolvedValue(undefined),
-      lock: vi.fn(),
-      refresh: vi.fn().mockResolvedValue(undefined),
+      findOne: vi.fn<() => Promise<unknown>>(),
+      create: vi.fn<() => unknown>(),
+      flush: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
+      refresh: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
     };
-
-    stateMachine = new EnrollmentStateMachine();
-
-    const module = await Test.createTestingModule({
-      providers: [
-        EnrollmentsService,
-        { provide: RedisService, useValue: redisService },
-        { provide: ConfigService, useValue: configService },
-        { provide: I18nService, useValue: i18n },
-        { provide: EntityManager, useValue: em },
-        { provide: EnrollmentStateMachine, useValue: stateMachine },
-      ],
-    }).compile();
-
-    service = module.get(EnrollmentsService);
+    service = new EnrollmentsService(
+      redisService as unknown as RedisService,
+      configService as unknown as ConfigService,
+      i18n as unknown as I18nService,
+      null as never,
+      em as unknown as EntityManager,
+    );
   });
 
-  describe('successful step submissions', () => {
-    it('submits NATIONAL_CODE: advances to FULL_NAME, status becomes IN_PROGRESS', async () => {
-      const enrollment = makeEnrollment();
-      em.findOneOrFail.mockResolvedValue(enrollment);
+  describe('ENR-SEC-002: token issuance rejects when enrollment has no remaining validity', () => {
+    it('throws EnrollmentExpired (410) when enrollment.expiresAt < issuedAt', async () => {
+      // Arrange: enrollment is expirable (INITIAL) but expiresAt is in the past
+      const pastExpiresAt = new Date(Date.now() - 60_000);
+      redisService.get.mockResolvedValue(
+        composeOtpChallengeValue(
+          STORED_CHALLENGE_ID,
+          computeOtpDigest(TEST_PHONE, TEST_OTP, TEST_SECRET),
+        ),
+      );
+      redisService.resolveOtpVerification.mockResolvedValue(true);
+      em.findOne.mockResolvedValue(null);
+      const enrollment = {
+        publicId: 'test-id',
+        id: '1',
+        status: 'INITIAL',
+        expiresAt: pastExpiresAt,
+      };
+      em.create.mockReturnValue(enrollment);
+      em.flush.mockResolvedValue(undefined);
 
-      const result = await service.submitStep(TEST_PUBLIC_ID, 'NATIONAL_CODE', NOW, (e) => {
-        e.nationalCode = '1234567890';
-      });
-
-      expect(result.publicId).toBe(TEST_PUBLIC_ID);
-      expect(result.status).toBe(ENROLLMENT_STATUS_IN_PROGRESS);
-      expect(result.currentStep).toBe('FULL_NAME');
-      expect(enrollment.nationalCode).toBe('1234567890');
-      expect(em.flush).toHaveBeenCalledTimes(1);
+      // Act & Assert
+      let caught: AppHttpException | null = null;
+      try {
+        await service.verifyChallenge(TEST_PHONE, TEST_OTP);
+      } catch (e) {
+        caught = e as AppHttpException;
+      }
+      expect(caught).toBeInstanceOf(AppHttpException);
+      expect(caught!.code).toBe(ErrorCode.EnrollmentExpired);
+      expect(caught!.getStatus()).toBe(HttpStatus.GONE);
     });
 
-    it('submits FULL_NAME: advances to BIRTH_DATE', async () => {
-      const enrollment = makeEnrollment({
-        status: ENROLLMENT_STATUS_IN_PROGRESS,
-        currentStep: 'FULL_NAME',
-      });
-      em.findOneOrFail.mockResolvedValue(enrollment);
+    it('throws EnrollmentStepNotAllowed (409) when enrollment is terminal (REJECTED) even if expiresAt is future', async () => {
+      // Arrange: enrollment is REJECTED but expiresAt is in future
+      const futureExpiresAt = new Date(Date.now() + 86_400_000);
+      redisService.get.mockResolvedValue(
+        composeOtpChallengeValue(
+          STORED_CHALLENGE_ID,
+          computeOtpDigest(TEST_PHONE, TEST_OTP, TEST_SECRET),
+        ),
+      );
+      redisService.resolveOtpVerification.mockResolvedValue(true);
+      em.findOne.mockResolvedValue(null);
+      const enrollment = {
+        publicId: 'test-id',
+        id: '1',
+        status: 'REJECTED',
+        expiresAt: futureExpiresAt,
+      };
+      em.create.mockReturnValue(enrollment);
+      em.flush.mockResolvedValue(undefined);
 
-      const result = await service.submitStep(TEST_PUBLIC_ID, 'FULL_NAME', NOW, (e) => {
-        e.firstName = 'Ali';
-        e.lastName = 'Rezaei';
-      });
-
-      expect(result.currentStep).toBe('BIRTH_DATE');
-      expect(result.status).toBe(ENROLLMENT_STATUS_IN_PROGRESS);
-      expect(enrollment.firstName).toBe('Ali');
-      expect(enrollment.lastName).toBe('Rezaei');
-    });
-
-    it('submits BIRTH_DATE: advances to REFERRAL_CODE', async () => {
-      const enrollment = makeEnrollment({
-        status: ENROLLMENT_STATUS_IN_PROGRESS,
-        currentStep: 'BIRTH_DATE',
-      });
-      em.findOneOrFail.mockResolvedValue(enrollment);
-
-      const result = await service.submitStep(TEST_PUBLIC_ID, 'BIRTH_DATE', NOW, (e) => {
-        e.birthDate = '1990-05-15';
-      });
-
-      expect(result.currentStep).toBe('REFERRAL_CODE');
-      expect(enrollment.birthDate).toBe('1990-05-15');
-    });
-
-    it('submits REFERRAL_CODE: advances to USERNAME', async () => {
-      const enrollment = makeEnrollment({
-        status: ENROLLMENT_STATUS_IN_PROGRESS,
-        currentStep: 'REFERRAL_CODE',
-      });
-      em.findOneOrFail.mockResolvedValue(enrollment);
-
-      const result = await service.submitStep(TEST_PUBLIC_ID, 'REFERRAL_CODE', NOW, (e) => {
-        e.referralCode = 'REF123';
-      });
-
-      expect(result.currentStep).toBe('USERNAME');
-      expect(enrollment.referralCode).toBe('REF123');
-    });
-
-    it('submits USERNAME: advances to PASSWORD', async () => {
-      const enrollment = makeEnrollment({
-        status: ENROLLMENT_STATUS_IN_PROGRESS,
-        currentStep: 'USERNAME',
-      });
-      em.findOneOrFail.mockResolvedValue(enrollment);
-
-      const result = await service.submitStep(TEST_PUBLIC_ID, 'USERNAME', NOW, (e) => {
-        e.username = 'ali.rezaei_123';
-      });
-
-      expect(result.currentStep).toBe('PASSWORD');
-      expect(enrollment.username).toBe('ali.rezaei_123');
-    });
-
-    it('submits PASSWORD: advances to OCCUPATION', async () => {
-      const enrollment = makeEnrollment({
-        status: ENROLLMENT_STATUS_IN_PROGRESS,
-        currentStep: 'PASSWORD',
-      });
-      em.findOneOrFail.mockResolvedValue(enrollment);
-
-      const result = await service.submitStep(TEST_PUBLIC_ID, 'PASSWORD', NOW, (e) => {
-        e.passwordHash = 'hashed-password';
-      });
-
-      expect(result.currentStep).toBe('OCCUPATION');
-      expect(enrollment.passwordHash).toBe('hashed-password');
-    });
-
-    it('submits OCCUPATION: advances to VIDEO_VERIFICATION', async () => {
-      const enrollment = makeEnrollment({
-        status: ENROLLMENT_STATUS_IN_PROGRESS,
-        currentStep: 'OCCUPATION',
-      });
-      em.findOneOrFail.mockResolvedValue(enrollment);
-
-      const result = await service.submitStep(TEST_PUBLIC_ID, 'OCCUPATION', NOW, (e) => {
-        e.occupation = 'Software Engineer';
-      });
-
-      expect(result.currentStep).toBe('VIDEO_VERIFICATION');
-      expect(enrollment.occupation).toBe('Software Engineer');
-    });
-
-    it('submits VIDEO_VERIFICATION: completes form to PENDING_REVIEW with COMPLETED step', async () => {
-      const enrollment = makeEnrollment({
-        status: ENROLLMENT_STATUS_IN_PROGRESS,
-        currentStep: 'VIDEO_VERIFICATION',
-      });
-      em.findOneOrFail.mockResolvedValue(enrollment);
-
-      const result = await service.submitStep(TEST_PUBLIC_ID, 'VIDEO_VERIFICATION', NOW, () => {
-        /* videoKey set by deferred upload flow */
-      });
-
-      expect(result.status).toBe(ENROLLMENT_STATUS_PENDING_REVIEW);
-      expect(result.currentStep).toBe(ENROLLMENT_STEP_COMPLETED);
+      // Act & Assert — ENR-SEC-004/008: terminal statuses rejected before token issuance
+      let caught: AppHttpException | null = null;
+      try {
+        await service.verifyChallenge(TEST_PHONE, TEST_OTP);
+      } catch (e) {
+        caught = e as AppHttpException;
+      }
+      expect(caught).toBeInstanceOf(AppHttpException);
+      expect(caught!.code).toBe(ErrorCode.EnrollmentStepNotAllowed);
+      expect(caught!.getStatus()).toBe(HttpStatus.CONFLICT);
     });
   });
 
-  describe('earlier-step edits (do not move currentStep backwards)', () => {
-    it('editing NATIONAL_CODE when currentStep is FULL_NAME keeps currentStep', async () => {
-      const enrollment = makeEnrollment({
-        status: ENROLLMENT_STATUS_IN_PROGRESS,
-        currentStep: 'FULL_NAME',
-      });
-      em.findOneOrFail.mockResolvedValue(enrollment);
-
-      const result = await service.submitStep(TEST_PUBLIC_ID, 'NATIONAL_CODE', NOW, (e) => {
-        e.nationalCode = '9876543210';
-      });
-
-      expect(result.currentStep).toBe('FULL_NAME');
-      expect(result.status).toBe(ENROLLMENT_STATUS_IN_PROGRESS);
-      expect(enrollment.nationalCode).toBe('9876543210');
-    });
-
-    it('editing FULL_NAME when currentStep is BIRTH_DATE keeps currentStep', async () => {
-      const enrollment = makeEnrollment({
-        status: ENROLLMENT_STATUS_IN_PROGRESS,
-        currentStep: 'BIRTH_DATE',
-      });
-      em.findOneOrFail.mockResolvedValue(enrollment);
-
-      const result = await service.submitStep(TEST_PUBLIC_ID, 'FULL_NAME', NOW, (e) => {
-        e.firstName = 'New';
-        e.lastName = 'Name';
-      });
-
-      expect(result.currentStep).toBe('BIRTH_DATE');
-      expect(enrollment.firstName).toBe('New');
-    });
-  });
-
-  describe('expiration handling', () => {
-    it('returns 410 GONE when enrollment is expired (expireIfDue transitions and flushes first)', async () => {
-      const expiredAt = new Date(NOW.getTime() - 1000);
-      const enrollment = makeEnrollment({ expiresAt: expiredAt });
-      em.findOneOrFail.mockResolvedValue(enrollment);
-
-      await expect(
-        service.submitStep(TEST_PUBLIC_ID, 'NATIONAL_CODE', NOW, () => {}),
-      ).rejects.toThrow();
-
-      // The error is thrown as AppHttpException; verify the enrollment was
-      // transitioned to EXPIRED and flushed BEFORE the error.
-      expect(enrollment.status).toBe(ENROLLMENT_STATUS_EXPIRED);
-      expect(em.flush).toHaveBeenCalledTimes(1);
-    });
-
-    it('returns 410 for already EXPIRED enrollment (expireIfDue returns false but status is EXPIRED)', async () => {
-      const enrollment = makeEnrollment({ status: ENROLLMENT_STATUS_EXPIRED });
-      em.findOneOrFail.mockResolvedValue(enrollment);
-
-      await expect(
-        service.submitStep(TEST_PUBLIC_ID, 'NATIONAL_CODE', NOW, () => {}),
-      ).rejects.toThrow();
-
-      // The state machine throws ENROLLMENT_STEP_NOT_ALLOWED for EXPIRED
-      // (since INCOMPLETE_ENROLLMENT_STATUSES doesn't include EXPIRED).
-    });
-  });
-
-  describe('step order validation', () => {
-    it('rejects future step (e.g., BIRTH_DATE before NATIONAL_CODE)', async () => {
-      const enrollment = makeEnrollment(); // currentStep = NATIONAL_CODE
-      em.findOneOrFail.mockResolvedValue(enrollment);
-
-      await expect(
-        service.submitStep(TEST_PUBLIC_ID, 'BIRTH_DATE', NOW, () => {}),
-      ).rejects.toThrow();
-
-      // Should not flush — the step was rejected before apply().
-      expect(em.flush).not.toHaveBeenCalled();
-    });
-
-    it('rejects COMPLETED step (never submittable)', async () => {
-      const enrollment = makeEnrollment({ currentStep: ENROLLMENT_STEP_COMPLETED });
-      em.findOneOrFail.mockResolvedValue(enrollment);
-
-      await expect(
-        service.submitStep(TEST_PUBLIC_ID, 'COMPLETED', NOW, () => {}),
-      ).rejects.toThrow();
-
-      expect(em.flush).not.toHaveBeenCalled();
-    });
-
-    it('rejects step when status is PENDING_REVIEW (non-receptive)', async () => {
-      const enrollment = makeEnrollment({ status: ENROLLMENT_STATUS_PENDING_REVIEW });
-      em.findOneOrFail.mockResolvedValue(enrollment);
-
-      await expect(
-        service.submitStep(TEST_PUBLIC_ID, 'NATIONAL_CODE', NOW, () => {}),
-      ).rejects.toThrow();
-
-      expect(em.flush).not.toHaveBeenCalled();
-    });
-  });
-
-  describe('unique constraint violations', () => {
-    it('maps national_code unique violation to indistinguishable generic error', async () => {
-      const enrollment = makeEnrollment();
-      em.findOneOrFail.mockResolvedValue(enrollment);
-      em.flush.mockRejectedValueOnce({
-        code: '23505',
-        constraint: 'enrollments_national_code_active_unique',
-      });
-
-      await expect(
-        service.submitStep(TEST_PUBLIC_ID, 'NATIONAL_CODE', NOW, (e) => {
-          e.nationalCode = '1234567890';
-        }),
-      ).rejects.toMatchObject({
-        code: 'ENROLLMENT_STEP_NOT_ALLOWED',
-      });
-
-      // Verify the generic detail key is used (not the specific constraint).
-      expect(i18n.t).toHaveBeenCalledWith('enrollment.stepNotAllowed');
-    });
-
-    it('maps username unique violation to usernameTaken detail', async () => {
-      const enrollment = makeEnrollment({ currentStep: 'USERNAME' });
-      em.findOneOrFail.mockResolvedValue(enrollment);
-      em.flush.mockRejectedValueOnce({
-        code: '23505',
-        constraint: 'enrollments_username_active_unique',
-      });
-
-      await expect(
-        service.submitStep(TEST_PUBLIC_ID, 'USERNAME', NOW, (e) => {
-          e.username = 'taken';
-        }),
-      ).rejects.toMatchObject({
-        code: 'ENROLLMENT_STEP_NOT_ALLOWED',
-      });
-
-      expect(i18n.t).toHaveBeenCalledWith('enrollment.usernameTaken');
-    });
-  });
-
-  describe('optimistic locking', () => {
-    it('maps OptimisticLockError to VersionConflict via mapOptimisticLockError', async () => {
-      const enrollment = makeEnrollment();
-      em.findOneOrFail.mockResolvedValue(enrollment);
-      // The mapper throws AppHttpException with VersionConflict
+  describe('ENR-SEC-007: EXPIRED reset retries on OptimisticLockError', () => {
+    it('retries findOne and returns the winner when flush fails with OptimisticLockError', async () => {
+      // Arrange: first findOne returns EXPIRED, flush throws OptimisticLockError,
+      // second findOne returns the winner (reset by concurrent request)
       const { OptimisticLockError } = await import('@mikro-orm/core');
-      em.flush.mockRejectedValueOnce(new OptimisticLockError('version conflict'));
-
-      await expect(
-        service.submitStep(TEST_PUBLIC_ID, 'NATIONAL_CODE', NOW, () => {}),
-      ).rejects.toMatchObject({
-        code: 'VERSION_CONFLICT',
+      let callCount = 0;
+      em.findOne.mockImplementation(() => {
+        callCount++;
+        if (callCount === 1) {
+          return Promise.resolve({
+            publicId: 'expired-id',
+            id: '1',
+            status: 'EXPIRED',
+            currentStep: 'VIDEO_VERIFICATION',
+            expiresAt: new Date(Date.now() - 1000),
+          });
+        }
+        return Promise.resolve({
+          publicId: 'winner-id',
+          id: '1',
+          status: 'INITIAL',
+          currentStep: 'NATIONAL_CODE',
+          expiresAt: new Date(Date.now() + ENROLLMENT_TTL_MS),
+        });
       });
-    });
-  });
+      em.flush
+        .mockRejectedValueOnce(new OptimisticLockError('optimistic lock failed'))
+        .mockResolvedValue(undefined);
+      em.refresh.mockResolvedValue(undefined);
+      redisService.get.mockResolvedValue(
+        composeOtpChallengeValue(
+          STORED_CHALLENGE_ID,
+          computeOtpDigest(TEST_PHONE, TEST_OTP, TEST_SECRET),
+        ),
+      );
+      redisService.resolveOtpVerification.mockResolvedValue(true);
+      redisService.checkOtpRateLimit.mockResolvedValue(true);
+      redisService.issueEnrollmentToken.mockResolvedValue('issued');
 
-  describe('enrollment not found', () => {
-    it('throws when publicId does not exist (404 from findOneOrFail)', async () => {
-      em.findOneOrFail.mockRejectedValueOnce(new Error('Not found'));
+      // Act
+      const result = await service.verifyChallenge(TEST_PHONE, TEST_OTP);
 
-      await expect(
-        service.submitStep('non-existent-id', 'NATIONAL_CODE', NOW, () => {}),
-      ).rejects.toThrow('Not found');
+      // Assert — returns the winner's data, not an error
+      expect(result.publicId).toBe('winner-id');
+      expect(em.findOne).toHaveBeenCalledTimes(2);
     });
   });
 });

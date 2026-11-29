@@ -311,9 +311,13 @@ its shared entity base plus the first feature entity (`Enrollment`, table
   exists one is created as `INITIAL`; if an `EXPIRED` row exists it is reset
   back to `INITIAL` with a fresh `expiresAt = now() + ENROLLMENT_TTL_MS`;
   otherwise the existing row is returned unchanged. The successful response
-  carries the standard envelope with HTTP 201 and contains both
-  `phoneNumber` and `publicId` (the client-visible enrollment identifier,
-  ADR-041; never proof of authorization until Phase 6 authentication lands).
+  carries the standard envelope with HTTP 201 and contains `phoneNumber`,
+  `publicId` (the client-visible enrollment identifier, ADR-041), and —
+  **new in ADR-045** — `accessToken` (opaque Bearer token), `tokenType`
+  (`Bearer`), and `expiresAt`. The token is bound to the enrollment and
+  grants scopes `enrollment:progress` and `enrollment:advance` (ADR-048).
+  Verify is not idempotent; a new successful verification may issue a new
+  independent token subject to the five-session limit (ADR-047).
   Both endpoints keep their endpoint-specific per-IP limits aligned with the
   OTP window (challenge 2 req/120 s, verify 5 req/120 s) on top of the global
   policies; the challenge quota is enforced by the route-level
@@ -323,39 +327,19 @@ its shared entity base plus the first feature entity (`Enrollment`, table
   rate limit (5 sends / rolling 60 min) is
   enforced atomically via Redis sorted set. No registration or authentication
   steps yet.
-- Feature module `enrollments` (pure-domain lifecycle; no endpoint surface
-  yet): `EnrollmentStateMachine`
-  (`src/modules/enrollments/enrollment-state-machine.service.ts`, registered
-  as a provider in `EnrollmentsModule`,
-  `prompts/_062-enrollment-state-machine.md`) governs the `Enrollment`
-  lifecycle: an exported legal transition table
-  (`ENROLLMENT_LEGAL_TRANSITIONS` — `INITIAL` → `IN_PROGRESS`/`EXPIRED`,
-  `IN_PROGRESS` → `PENDING_REVIEW`/`EXPIRED`, and `PENDING_REVIEW`,
-  `REJECTED`, `APPROVED`, `EXPIRED` terminal), `expireIfDue(enrollment, now)`
-  (lazy expiration — an `INITIAL`/`IN_PROGRESS` enrollment whose `expiresAt`
-  instant has arrived transitions to `EXPIRED` through the central transition
-  method and returns `true`; an already-expired record never re-expires), and
-  `executeStep(enrollment, step, now, apply)` (expiration guard first, then
-  the step-receptive guard — only `INITIAL`/`IN_PROGRESS` accept steps —
-  `COMPLETED` is never submittable, a future step is rejected before its
-  predecessors, an earlier-step edit applies without moving `currentStep`
-  backwards, the first submission moves `INITIAL` → `IN_PROGRESS`, and
-  completing `VIDEO_VERIFICATION` sets `currentStep = COMPLETED` and the
-  status to `PENDING_REVIEW`). The machine is pure domain: no database, no
-  Redis, no clock — `now` is always passed explicitly — and an illegal
-  internal transition throws a plain `Error` as a programming error, never
-  mapped to a client response. Its domain rejections are the typed
-  `EnrollmentStateMachineError` (`enrollment-state-machine.error.ts`),
-  carrying the `ErrorCode`, the i18n detail key, and the HTTP status; a
-  future request-scoped caller maps them to localized Problem Details and
-  must persist any pending expiration first (the transition is already
-  applied to the entity when the error is thrown). New error codes
-  `ENROLLMENT_EXPIRED` (410 Gone) and `ENROLLMENT_STEP_NOT_ALLOWED`
-  (409 Conflict) gained bilingual titles in both `errors.json` catalogs, and
-  their detail keys live in the new `src/i18n/{en,fa}/enrollment.json`
-  catalogs.
+- Feature module `enrollments` (services reorganized into `services/`
+  directory per architectural rule §5.2):
+  - `EnrollmentsService` (`src/modules/enrollments/services/enrollments.service.ts`) — OTP challenge/verify, enrollment upsert, token issuance.
+  - `EnrollmentStateMachine` (`src/modules/enrollments/services/enrollment-state-machine.service.ts`) — pure-domain lifecycle: legal transition table (`ENROLLMENT_LEGAL_TRANSITIONS`), `expireIfDue()`, `executeStep()` with typed `EnrollmentStateMachineError` rejections. Registered as a provider in `EnrollmentsModule`.
+  - `EnrollmentTokenService` (planned, not yet created) — token lifecycle operations.
+    All services and their unit tests live in `src/modules/enrollments/services/`.
 - Feature module `enrollments` (Phase 6 — step submission endpoints,
   `prompts/_064-enrollment-step-submission.md`): eight `POST /api/v1/enrollments/:publicId/step/:step-name`
+- Feature module `enrollments` (Phase 6 — progress endpoint):
+  `GET /api/v1/enrollments/:publicId/progress` — retrieves current enrollment
+  progress. Requires valid enrollment access token with `enrollment:progress`
+  scope (ADR-045, ADR-048). Returns `publicId`, `status`, `currentStep`,
+  `expiresAt` in standard envelope.
   endpoints, one per submittable form step (`NATIONAL_CODE`, `FULL_NAME`,
   `BIRTH_DATE`, `REFERRAL_CODE`, `USERNAME`, `PASSWORD`, `OCCUPATION`,
   `VIDEO_VERIFICATION`). Each endpoint validates its payload with a Zod schema
@@ -387,10 +371,36 @@ its shared entity base plus the first feature entity (`Enrollment`, table
      plaintext never reaches the `password_hash` column (DEFERRED _061 #3 /
      SEC-02). Username is normalized to lowercase before persistence (ADR-042).
      Per-IP rate limiting: 20 requests per 120 seconds (`@Throttle` on each
-     step endpoint). Authorization is explicitly deferred (master prompt §13.5):
-     the endpoints use `publicId` as the lookup key without ownership
-     verification — this is a temporary BOLA exposure documented in DEFERRED.md;
-     the Phase 6 auth guard will resolve it.
+     step endpoint). **Authorization is enforced via `EnrollmentAuthGuard`
+     with scopes `enrollment:progress` (for GET `/progress`) and
+     `enrollment:advance` (for POST `/step/*`), using the opaque enrollment
+     access token issued on verify (ADR-045, ADR-048). The BOLA exposure
+     (DEFERRED \_064 #1) is resolved by token-based authorization.**
+- Feature module `enrollments` (Phase 8 — Security Remediation,
+  `prompts/_068-enrollments-security-remediation.md`): All 21 findings from
+  the `ENROLLMENTS_SECURITY_AUDIT_REPORT.md` (ENR-SEC-001 through
+  ENR-SEC-021) have been remediated:
+  - ENR-SEC-001: Controller authorization mismatches now throw `AppHttpException(ErrorCode.Forbidden, ...)` → 403 (was plain `Error` → 500).
+  - ENR-SEC-002: Dead-code TTL check fixed — raw delta computed before `Math.max(1, ...)`; `deltaMs <= 0` throws `EnrollmentExpired`.
+  - ENR-SEC-003: Redis errors in `EnrollmentAuthGuard` caught and mapped to `ServiceUnavailable` (503) with generic message.
+  - ENR-SEC-004/008: `EnrollmentAuthGuard` now validates enrollment DB status after token validation; rejects tokens for `EXPIRED`/`REJECTED`/`APPROVED` enrollments.
+  - ENR-SEC-005: Rate-limit Lua script now receives crypto-random suffix from Node (`crypto.randomUUID()`) instead of `math.random()`.
+  - ENR-SEC-006: Lockout/OTP TTL mismatch documented; `maxmemory-policy noeviction` enforced as hard requirement.
+  - ENR-SEC-007: `ensureEnrollment` wraps EXPIRED reset flush in try/catch for `OptimisticLockError` with retry.
+  - ENR-SEC-009: Legal transitions table updated to include `INITIAL → PENDING_REVIEW`.
+  - ENR-SEC-010: `expireIfDue` now clears `currentStep` to `ENROLLMENT_INITIAL_STEP`.
+  - ENR-SEC-011: Expired-condition status unified to single 410 (`ENROLLMENT_EXPIRED`) for both just-expired and already-expired paths.
+  - ENR-SEC-012: `COMPLETED` non-submittable check reordered before future-step check; fail-fast returns 409.
+  - ENR-SEC-013: Phone CHECK constraint assumption documented (all app paths normalize).
+  - ENR-SEC-014: Partial unique index race window accepted (brief <100ms); expression index `WHERE status <> 'EXPIRED' OR expires_at < NOW()` deferred to PostgreSQL 15+ evaluation.
+  - ENR-SEC-015: `expiresAt` computation assumption documented; `createdAt` must never be explicitly set.
+  - ENR-SEC-016: Clock drift documented; NTP synchronization required for Redis + app servers.
+  - ENR-SEC-017: Idempotency ACQUIRE_SCRIPT now verifies fingerprint matches on expired-record takeover.
+  - ENR-SEC-018: Verify endpoint rate-limit timing documented (intentional, no idempotency on verify).
+  - ENR-SEC-019: No logout/revocation confirmed intentional (ADR-046).
+  - ENR-SEC-020: Response-loss slot leakage accepted (ADR-047).
+  - ENR-SEC-021: `TRUST_PROXY_PROXIES` deployment checklist item added to `ONBOARDING.md`.
+    New `ErrorCode.Forbidden` with bilingual en/fa i18n keys added. Pino redaction expanded to include `idempotency-key` header. Swagger `EnrollmentToken` bearer scheme registered; protected endpoints use `@ApiBearerAuth('EnrollmentToken')`. Controller uses `assertOwnership()` helper for 403 on publicId mismatch.
 - Conditional requests (restored Fastify-era behavior, ADR-032; hardened and
   made opt-in by ADR-038): weak entity tags (`W/"<sha256>"`) composed over
   the serialized application payload **and the request's resolved locale** on
@@ -621,6 +631,6 @@ Per-app commands are listed in each `apps/<app>/ONBOARDING.md`.
 
 All ADRs live in [DECISIONS.md](../DECISIONS.md). Status as of this snapshot:
 
-- **Accepted:** ADR-001 (Turborepo), ADR-002 (Fastify — superseded by ADR-032), ADR-003 (SWC), ADR-004 (@nestjs/config + Zod), ADR-005 (URI versioning), ADR-006 (1 MiB body limit), ADR-007 (`api` prefix), ADR-008/009 (Pino / nestjs-pino), ADR-010 (UUIDv4 request IDs), ADR-011 (envelope exclusions), ADR-012 (ioredis without a wrapper), ADR-013 (Redis module architecture), ADR-014 (Swagger/OpenAPI, development-only), ADR-015 (Global HTTP rate limiting with Redis-backed @nestjs/throttler), ADR-016 (Testcontainers for integration and e2e testing), ADR-017 (OTP verification attempt lockout for enrollment security), ADR-018 (HMAC-SHA-256 digest storage for enrollment OTPs), ADR-019 (OTP verification hardening — conditional attempt counting and challenge identity), ADR-020 (development Redis service migrated to Redis Stack with bundled Redis Insight), ADR-021 (bilingual internationalization en/fa via the official @nestjs/i18n), ADR-022 (centralized logging with Grafana Alloy, Loki, and Grafana), ADR-023 (project-level multi-agent development workflow for ZCode + Claude Code), ADR-024 (MockServer for development-time resilience testing), ADR-025 (managing the e2e Redis with Testcontainers — one shared container per run), ADR-026 (memory-based load shedding and health-aware readiness), ADR-027 (Use MikroORM v7 with PostgreSQL for Persistence), ADR-028 (pgAdmin 4 as the development-only PostgreSQL web UI), ADR-029 (Shared MikroORM BaseEntity with Actor Audit Context and Native Optimistic Locking), ADR-030 (UTC-First TIMESTAMPTZ Storage Policy), ADR-031 (Use nestjs-cls for the Application Actor Context), ADR-032 (Migrate the API HTTP Platform from Fastify to the NestJS NodeAdapter — supersedes ADR-002), ADR-033 (Immutable Migration Policy and Dedicated Migration Reviewer), ADR-034 (Database Connection Lifecycle Logging via the pg Pool), ADR-035 (Centralized Monorepo Test Orchestration, Parallel Execution, and Vitest Coverage via Turborepo), ADR-036 (Bounded, Coalesced Database Health Probes and Explicit PostgreSQL Pool Configuration), ADR-037 (Bounded Redis Commands, Black-Hole Recovery, and Coalesced Redis Health Probes), ADR-038 (Opt-In Conditional GET with RFC 9110 If-None-Match, Hardened ETag Generation, and a 304-Aware Response Envelope), ADR-039 (Redis-Backed Idempotency for the Enrollment Challenge with a Deferred Rate-Limit Enforcement Layer), ADR-040 (PostgreSQL 18 Upgrade for Native UUIDv7 Generation), ADR-041 (Enrollment Core Data Model — Canonical Phone Storage, the One-Active-Per-Phone Invariant, and a Database-Native UUIDv7 Public Identifier), ADR-042 (Enrollment Step Data Model — Canonical Identity Columns, Uniqueness with Expired Release, and Type Contracts).
+- **Accepted:** ADR-001 (Turborepo), ADR-002 (Fastify — superseded by ADR-032), ADR-003 (SWC), ADR-004 (@nestjs/config + Zod), ADR-005 (URI versioning), ADR-006 (1 MiB body limit), ADR-007 (`api` prefix), ADR-008/009 (Pino / nestjs-pino), ADR-010 (UUIDv4 request IDs), ADR-011 (envelope exclusions), ADR-012 (ioredis without a wrapper), ADR-013 (Redis module architecture), ADR-014 (Swagger/OpenAPI, development-only), ADR-015 (Global HTTP rate limiting with Redis-backed @nestjs/throttler), ADR-016 (Testcontainers for integration and e2e testing), ADR-017 (OTP verification attempt lockout for enrollment security), ADR-018 (HMAC-SHA-256 digest storage for enrollment OTPs), ADR-019 (OTP verification hardening — conditional attempt counting and challenge identity), ADR-020 (development Redis service migrated to Redis Stack with bundled Redis Insight), ADR-021 (bilingual internationalization en/fa via the official @nestjs/i18n), ADR-022 (centralized logging with Grafana Alloy, Loki, and Grafana), ADR-023 (project-level multi-agent development workflow for ZCode + Claude Code), ADR-024 (MockServer for development-time resilience testing), ADR-025 (managing the e2e Redis with Testcontainers — one shared container per run), ADR-026 (memory-based load shedding and health-aware readiness), ADR-027 (Use MikroORM v7 with PostgreSQL for Persistence), ADR-028 (pgAdmin 4 as the development-only PostgreSQL web UI), ADR-029 (Shared MikroORM BaseEntity with Actor Audit Context and Native Optimistic Locking), ADR-030 (UTC-First TIMESTAMPTZ Storage Policy), ADR-031 (Use nestjs-cls for the Application Actor Context), ADR-032 (Migrate the API HTTP Platform from Fastify to the NestJS NodeAdapter — supersedes ADR-002), ADR-033 (Immutable Migration Policy and Dedicated Migration Reviewer), ADR-034 (Database Connection Lifecycle Logging via the pg Pool), ADR-035 (Centralized Monorepo Test Orchestration, Parallel Execution, and Vitest Coverage via Turborepo), ADR-036 (Bounded, Coalesced Database Health Probes and Explicit PostgreSQL Pool Configuration), ADR-037 (Bounded Redis Commands, Black-Hole Recovery, and Coalesced Redis Health Probes), ADR-038 (Opt-In Conditional GET with RFC 9110 If-None-Match, Hardened ETag Generation, and a 304-Aware Response Envelope), ADR-039 (Redis-Backed Idempotency for the Enrollment Challenge with a Deferred Rate-Limit Enforcement Layer), ADR-040 (PostgreSQL 18 Upgrade for Native UUIDv7 Generation), ADR-041 (Enrollment Core Data Model — Canonical Phone Storage, the One-Active-Per-Phone Invariant, and a Database-Native UUIDv7 Public Identifier), ADR-042 (Enrollment Step Data Model — Canonical Identity Columns, Uniqueness with Expired Release, and Type Contracts), **ADR-043 (Adopt Argon2id for Password Hashing), ADR-044 (Choose node-argon2 Instead of Node.js Native Argon2), ADR-045 (Opaque Enrollment Access Tokens Instead of JWT), ADR-046 (No Logout Endpoint for the Initial Enrollment Flow), ADR-047 (Multiple Active Enrollment Tokens With a Five-Session Limit), ADR-048 (Enrollment Access Context Using AsyncLocalStorage / CLS).**
 
 All architectural decisions are accepted and implemented. Do not build on rejected alternatives (e.g. do not introduce header versioning or a second logger).

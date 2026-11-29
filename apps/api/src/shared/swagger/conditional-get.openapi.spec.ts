@@ -46,9 +46,10 @@ describe('applyConditionalGetDocumentation', () => {
       required: false,
       schema: { type: 'string' },
     });
-    expect(ifNoneMatch?.description).toContain('304 Not Modified');
+    expect(ifNoneMatch).toBeDefined();
+    expect(ifNoneMatch!.description).toContain('304 Not Modified');
     // A valid quoted weak entity-tag example.
-    expect((ifNoneMatch?.schema as { example: string }).example).toMatch(/^W\/"[0-9a-f]{64}"$/);
+    expect((ifNoneMatch!.schema as { example: string }).example).toMatch(/^W\/"[0-9a-f]{64}"$/);
 
     const notModified = operation.responses?.['304'];
     expect(notModified).toBeDefined();

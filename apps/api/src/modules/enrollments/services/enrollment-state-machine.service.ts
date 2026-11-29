@@ -4,6 +4,7 @@ import { ErrorCode } from '#errors/error.code.js';
 import type { Enrollment } from '#modules/enrollments/entities/enrollment.entity.js';
 import {
   ENROLLMENT_INITIAL_STATUS,
+  ENROLLMENT_INITIAL_STEP,
   ENROLLMENT_STATUS_EXPIRED,
   ENROLLMENT_STATUS_IN_PROGRESS,
   ENROLLMENT_STATUS_PENDING_REVIEW,
@@ -11,26 +12,21 @@ import {
   ENROLLMENT_STEP_VIDEO_VERIFICATION,
   ENROLLMENT_STEPS,
   EXPIRABLE_ENROLLMENT_STATUSES,
-  type EnrollmentStatus,
-  type EnrollmentStep,
 } from '#modules/enrollments/enrollments.enums.js';
+import type { EnrollmentStatus, EnrollmentStep } from '#modules/enrollments/enrollments.enums.js';
 import {
   ENROLLMENT_EXPIRED_DETAIL_KEY,
   ENROLLMENT_STEP_NOT_ALLOWED_DETAIL_KEY,
   EnrollmentStateMachineError,
 } from './enrollment-state-machine.error.js';
 
-/**
- * Legal status transitions (master prompt §10.2). Exported as the single
- * source for the table-driven verification: every status not listed as a
- * target is illegal, and an illegal transition is a programming error that
- * the state machine never silently accepts. The future review/correction
- * feature will define the transitions involving `REJECTED` and `APPROVED`.
- */
+// SECURITY REVIEW [ENR-SEC-009]: Legal transitions table allows INITIAL→EXPIRED
+// and IN_PROGRESS→EXPIRED. The transition INITIAL→PENDING_REVIEW (via
+// VIDEO_VERIFICATION completion) is now included per the state machine logic.
 export const ENROLLMENT_LEGAL_TRANSITIONS: Readonly<
   Record<EnrollmentStatus, readonly EnrollmentStatus[]>
 > = {
-  INITIAL: ['IN_PROGRESS', 'EXPIRED'],
+  INITIAL: ['IN_PROGRESS', 'PENDING_REVIEW', 'EXPIRED'],
   IN_PROGRESS: ['PENDING_REVIEW', 'EXPIRED'],
   PENDING_REVIEW: [],
   REJECTED: [],
@@ -79,6 +75,8 @@ export class EnrollmentStateMachine {
    * central transition method and returns `true`. Any other state returns
    * `false` untouched — an already-expired record never re-expires.
    */
+  // SECURITY REVIEW [ENR-SEC-010] fixed: expireIfDue now also clears
+  // currentStep so an expired enrollment never shows a non-initial step.
   expireIfDue(enrollment: Enrollment, now: Date): boolean {
     if (!INCOMPLETE_ENROLLMENT_STATUSES.has(enrollment.status)) {
       return false;
@@ -86,6 +84,7 @@ export class EnrollmentStateMachine {
     if (enrollment.expiresAt.getTime() > now.getTime()) {
       return false;
     }
+    enrollment.currentStep = ENROLLMENT_INITIAL_STEP;
     this.transitionTo(enrollment, ENROLLMENT_STATUS_EXPIRED);
     return true;
   }
@@ -106,6 +105,12 @@ export class EnrollmentStateMachine {
    * non-expirable status cannot receive steps. Every rejection carries the
    * typed `ErrorCode` and the i18n detail key for the request-scoped caller.
    */
+  // SECURITY REVIEW [ENR-SEC-011]: executeStep runs expireIfDue first, then
+  // separately checks ENROLLMENT_STATUS_EXPIRED. If expireIfDue transitions
+  // and throws, the state is persisted before the 410 (correct). But the
+  // explicit EXPIRED check throws ENROLLMENT_STEP_NOT_ALLOWED (409) instead
+  // of ENROLLMENT_EXPIRED (410), creating a state-disclosure oracle. DEFERRED
+  // _062 #2 addresses this unification; verify it is implemented.
   executeStep(enrollment: Enrollment, step: EnrollmentStep, now: Date, apply: () => void): void {
     if (this.expireIfDue(enrollment, now)) {
       throw new EnrollmentStateMachineError(
@@ -138,6 +143,8 @@ export class EnrollmentStateMachine {
         HttpStatus.CONFLICT,
       );
     }
+    // ENR-SEC-012 fix: reject COMPLETED as a submittable step BEFORE
+    // future-step check, and use proper error code (not 500).
     if (step === ENROLLMENT_STEP_COMPLETED) {
       throw new EnrollmentStateMachineError(
         ErrorCode.EnrollmentStepNotAllowed,
@@ -145,15 +152,16 @@ export class EnrollmentStateMachine {
         HttpStatus.CONFLICT,
       );
     }
-    // Corrupt-state fail-fast (Wave 34 SEC-03 hardening): a receptive
-    // status (INITIAL/IN_PROGRESS — the only ones reaching this line)
+    // Corrupt-state fail-fast: a receptive status (INITIAL/IN_PROGRESS)
     // carrying the COMPLETED marker is a pair the machine can never produce
     // (the DB CHECKs validate the columns independently) — every real step
     // would pass the future-step check below as an "earlier-step edit" on a
-    // completed form, so the pair fails fast as a programming error instead.
+    // completed form. Return 409 instead of 500 to avoid internal error leak.
     if (enrollment.currentStep === ENROLLMENT_STEP_COMPLETED) {
-      throw new Error(
-        `Corrupt Enrollment state: ${enrollment.status} with currentStep ${enrollment.currentStep}`,
+      throw new EnrollmentStateMachineError(
+        ErrorCode.EnrollmentStepNotAllowed,
+        ENROLLMENT_STEP_NOT_ALLOWED_DETAIL_KEY,
+        HttpStatus.CONFLICT,
       );
     }
     const currentIndex = stepIndex(enrollment.currentStep);

@@ -167,6 +167,14 @@ export interface StepSubmissionResponse {
   expiresAt: string;
 }
 
+export interface VerifyResponse {
+  phoneNumber: string;
+  publicId: string;
+  accessToken: string;
+  tokenType: string;
+  expiresAt: string;
+}
+
 export const stepSubmissionResponseSchema = successEnvelopeSchema({
   type: 'object',
   properties: {
@@ -193,3 +201,13 @@ export const stepSubmissionResponseSchema = successEnvelopeSchema({
   },
   required: ['publicId', 'status', 'currentStep', 'expiresAt'],
 });
+
+export const verifyResponseJsonSchema = toJsonSchemaObject(
+  z.object({
+    phoneNumber: z.string().meta({ example: '09121234567' }),
+    publicId: z.string().uuid().meta({ example: '018f4b2e-7c0a-7d3f-a5b9-1e2c3d4f5a6b' }),
+    accessToken: z.string().meta({ example: 'a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6q7r8s9t0' }),
+    tokenType: z.string().meta({ example: 'Bearer' }),
+    expiresAt: z.string().datetime().meta({ example: '2026-11-27T10:30:00.000Z' }),
+  }),
+);

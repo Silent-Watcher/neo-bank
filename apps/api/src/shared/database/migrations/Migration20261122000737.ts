@@ -35,7 +35,7 @@ export class Migration20261122000737 extends Migration {
       `alter table "enrollments" add constraint "enrollments_public_id_uuidv7" check (uuid_extract_version(public_id) = 7);`,
     );
     this.addSql(
-      `alter table "enrollments" add constraint "enrollments_phone_number_format" check (phone_number ~ '^09[0-9]{9}\$');`,
+      `alter table "enrollments" add constraint "enrollments_phone_number_format" check (phone_number ~ '^09[0-9]{9}$');`,
     );
   }
 

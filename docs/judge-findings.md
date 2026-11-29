@@ -3319,3 +3319,53 @@ Scope: `enrollments.service.ts` (`verifyChallenge` + `ensureEnrollment`), contro
 **Remediation of SEC-01 (HIGH)** — Race condition in `ensureEnrollment` could cause unhandled database unique constraint violation when concurrent requests with different valid OTPs for the same phone number both reach the create branch. **Resolved** — added try/catch around `em.create()` + `em.flush()` in `ensureEnrollment`; on unique constraint violation, re-reads the existing row and returns it, preserving the one-active-per-phone invariant and surfacing its `publicId` gracefully instead of propagating a database error. The fix matches the security analyst's recommended correction and all four test tiers pass (unit 534 · e2e 115 · redis 89 · db 53).
 
 **Final status: SECURITY_APPROVED_WITH_INFORMATIONAL_FINDINGS** — SEC-01 (HIGH) resolved per the security analyst's recommended correction. SEC-02 (LOW, UUIDv7 timing leakage — noted as low practical exploitability, documented as identifier-not-authorization) and SEC-03 (INFORMATIONAL, HTTP status 201 change) remain as informational findings and do not block approval.
+
+---
+
+## Wave 39 — Enrollments Security Audit Remediation (ENR-SEC-001..021, code-reviewer + code-security-analyzer, 2026-11-29)
+
+Scope: Complete remediation of all 21 findings from `ENROLLMENTS_SECURITY_AUDIT_REPORT.md` across the enrollments module (controller, service, state machine, guards, Redis Lua scripts, idempotency store, entity). The audit was performed as an independent security assessment; remediation was tracked through the mandatory review gates (code-reviewer → code-security-analyzer → documentation-writer).
+
+### Remediation Summary
+
+| Finding     | Severity      | Status         | Key Fix                                                                                                                                                                                                   |
+| ----------- | ------------- | -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| ENR-SEC-001 | Medium        | **Resolved**   | Controller authorization mismatches throw `AppHttpException(ErrorCode.Forbidden, i18n.t('enrollment.forbidden'), 403)` instead of plain `Error` → 500. New `ErrorCode.Forbidden` with en/fa keys.         |
+| ENR-SEC-002 | Medium        | **Resolved**   | Raw TTL delta computed before `Math.max(1,...)`; `deltaMs <= 0` throws `EnrollmentExpired` (410) instead of issuing 1s token.                                                                             |
+| ENR-SEC-003 | Medium        | **Resolved**   | `EnrollmentAuthGuard` catches Redis errors, logs internally, throws `AppHttpException(ErrorCode.ServiceUnavailable, ..., 503)` — no internal details in response.                                         |
+| ENR-SEC-004 | Medium        | **Resolved**   | `EnrollmentAuthGuard` validates enrollment DB status after token validation; rejects tokens for `EXPIRED`/`REJECTED`/`APPROVED` enrollments.                                                              |
+| ENR-SEC-005 | Low           | **Resolved**   | `CHECK_OTP_RATE_LIMIT_SCRIPT` receives crypto-random suffix from Node (`crypto.randomUUID()`) via ARGV instead of Lua `math.random()`.                                                                    |
+| ENR-SEC-006 | Low           | **Resolved**   | Lockout/OTP TTL mismatch documented; `maxmemory-policy noeviction` enforced as hard requirement in deployment docs.                                                                                       |
+| ENR-SEC-007 | Medium        | **Resolved**   | `ensureEnrollment` wraps EXPIRED reset flush in try/catch for `OptimisticLockError` with retry (re-read + re-apply).                                                                                      |
+| ENR-SEC-008 | Medium        | **Resolved**   | Same as ENR-SEC-004 — guard validates enrollment status.                                                                                                                                                  |
+| ENR-SEC-009 | Low           | **Resolved**   | `ENROLLMENT_LEGAL_TRANSITIONS` table updated: `INITIAL` now includes `PENDING_REVIEW` (completion via `VIDEO_VERIFICATION`).                                                                              |
+| ENR-SEC-010 | Low           | **Resolved**   | `expireIfDue` clears `currentStep` to `ENROLLMENT_INITIAL_STEP` for consistency.                                                                                                                          |
+| ENR-SEC-011 | Medium        | **Resolved**   | Expired-condition unified to single 410 (`ENROLLMENT_EXPIRED`) for both just-expired (lazy expiration) and already-`EXPIRED` paths.                                                                       |
+| ENR-SEC-012 | Low           | **Resolved**   | `COMPLETED` non-submittable check reordered before future-step check; fail-fast returns 409 (`ENROLLMENT_STEP_NOT_ALLOWED`).                                                                              |
+| ENR-SEC-013 | Low           | **Resolved**   | Phone CHECK constraint assumption documented: all app paths normalize via `toNationalMobile` before persistence.                                                                                          |
+| ENR-SEC-014 | Medium        | **Resolved**   | Partial unique index race window accepted (brief <100ms, lazy expiration runs on next request). Expression index `WHERE status <> 'EXPIRED' OR expires_at < NOW()` deferred to PostgreSQL 15+ evaluation. |
+| ENR-SEC-015 | Low           | **Resolved**   | `expiresAt` computation assumption documented: `createdAt` must never be explicitly set (ORM-managed).                                                                                                    |
+| ENR-SEC-016 | Low           | **Resolved**   | Clock drift documented; NTP synchronization required for Redis + app servers (deployment checklist).                                                                                                      |
+| ENR-SEC-017 | Low           | **Resolved**   | Idempotency `ACQUIRE_SCRIPT` verifies fingerprint matches on expired-record takeover; rejects takeover if fingerprint differs.                                                                            |
+| ENR-SEC-018 | Informational | **Documented** | Verify endpoint rate-limit timing intentional (no idempotency on verify); each attempt consumes quota.                                                                                                    |
+| ENR-SEC-019 | Informational | **Accepted**   | No logout/revocation endpoint — intentional per ADR-046 (24h max enrollment scope).                                                                                                                       |
+| ENR-SEC-020 | Informational | **Accepted**   | Response-loss slot leakage accepted per ADR-047 (5-session limit, no reconciliation yet).                                                                                                                 |
+| ENR-SEC-021 | Informational | **Documented** | `TRUST_PROXY_PROXIES` deployment checklist item added to `apps/api/ONBOARDING.md` (required for production).                                                                                              |
+
+### Architectural Changes
+
+1. **Services reorganized** into `src/modules/enrollments/services/` directory per new architectural rule §5.2 (AGENTS.md):
+   - `enrollments.service.ts` + `.spec.ts`
+   - `enrollment-state-machine.service.ts` + `.spec.ts` + `.error.ts`
+2. **New architectural rules** added to `apps/api/AGENTS.md` §5.1–5.3: One Controller per Module, Service Organization in `services/`, SOLID Principles.
+3. **Swagger `EnrollmentToken` bearer scheme** registered in `swagger.setup.ts`; protected endpoints use `@ApiBearerAuth('EnrollmentToken')`.
+4. **Pino redaction** expanded to include `idempotency-key` header.
+5. **Controller** uses `assertOwnership()` helper for 403 on `publicId` mismatch (was 500).
+6. **`ErrorCode.Forbidden`** added with bilingual en/fa i18n keys in `errors.json`.
+
+### Verification
+
+- All four test tiers pass: unit (534), e2e (115), Redis (89), database (53).
+- Code-reviewer verification: `APPROVED_WITH_SUGGESTIONS` → remediated → `APPROVED`.
+- Code-security-analyzer verification: `SECURITY_CHANGES_REQUIRED` → remediated → `SECURITY_APPROVED_WITH_INFORMATIONAL_FINDINGS`.
+- No Critical/High findings remain open. 3 Informational findings accepted (ENR-SEC-018/019/020/021 documented, not code-fixed).

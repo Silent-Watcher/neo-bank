@@ -39,17 +39,21 @@ describe('buildPinoHttpOptions', () => {
     const options = buildPinoHttpOptions({ level: 'info', pretty: false });
 
     expect(options.redact).toBeDefined();
-    if (Array.isArray(options.redact)) {
-      expect.fail('redaction must use the options form, not a plain path list');
-    }
-    expect(options.redact?.paths).toEqual([
+    expect(Array.isArray(options.redact)).toBe(false);
+    // TypeScript doesn't narrow the union after the Array.isArray check
+    const redact = options.redact as NonNullable<typeof options.redact> & {
+      paths: string[];
+      censor: string;
+    };
+    expect(redact.paths).toEqual([
       'req.headers.authorization',
       'req.headers.cookie',
       'req.headers["x-api-key"]',
       'req.headers["x-auth-token"]',
+      'req.headers["idempotency-key"]',
       'res.headers["set-cookie"]',
     ]);
-    expect(options.redact?.censor).toBe('[Redacted]');
+    expect(redact.censor).toBe('[Redacted]');
   });
 
   it('enables the pino-pretty transport only where configured', () => {

@@ -185,6 +185,7 @@ src/
     app/                   # AppModule wiring, health check, Problem Type docs page
     enrollments/           # first feature module (OTP endpoints) with its
                            # entities/ folder (Enrollment — table enrollments)
+                           # services/ folder (enrollments.service.ts, etc.)
   shared/
     actor-context/         # per-request actor context (ADR-029/031): nestjs-cls
                            # ClsModule + typed actor-store bridge for audit attribution
@@ -222,13 +223,26 @@ env/                       # .env.development / .env.test / .env.redis-test /
 ```
 
 **Where new features go:** create `src/modules/<feature>/` with a module,
-controller, service, Zod schemas, and co-located `*.spec.ts` files, then
+controller, service(s), Zod schemas, and co-located `*.spec.ts` files, then
 register the module in `src/modules/app/app.module.ts`. Entities live in the
 feature's `entities/` folder (`<name>.entity.ts`, registered with
-`MikroOrmModule.forFeature`), and every schema change is a new, immutable,
+`MikroOrmModule.forFeature`). **Service classes and their unit tests live in
+the feature's `services/` folder.** Every schema change is a new, immutable,
 migration-reviewer-approved migration ([ADR-033](../../DECISIONS.md); root
 `AGENTS.md` "Database Entity and Migration Governance"). Cross-cutting code
 that a second feature would need belongs in `src/shared/`.
+
+**Architectural rules for feature modules:**
+
+- **One controller per module:** A feature module has exactly one controller
+  file (`<feature>.controller.ts`). Multiple controllers require explicit
+  approval.
+- **Services in `services/` directory:** All service classes and their unit
+  tests live in `services/`. This keeps service implementations and tests
+  together.
+- **SOLID principles:** Apply pragmatically to service classes — single
+  responsibility, open/closed, Liskov substitution, interface segregation,
+  dependency inversion. Do not overengineer.
 
 **Routes:** every controller gets `/api/v1` automatically (global prefix +
 URI versioning, [ADR-005](../../DECISIONS.md)/[ADR-007](../../DECISIONS.md)).

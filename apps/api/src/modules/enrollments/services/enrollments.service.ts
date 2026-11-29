@@ -19,6 +19,9 @@ import {
   ENROLLMENT_INITIAL_STEP,
   ENROLLMENT_STATUS_EXPIRED,
   ENROLLMENT_TTL_MS,
+  MAX_ACTIVE_ENROLLMENT_TOKENS,
+  ENROLLMENT_TOKEN_MAX_TTL_MS,
+  INCOMPLETE_ENROLLMENT_STATUSES,
 } from '#modules/enrollments/enrollments.enums.js';
 import type { EnrollmentStep } from '#modules/enrollments/enrollments.enums.js';
 
@@ -27,13 +30,21 @@ import {
   challengeLockoutKey,
   challengeOtpKey,
   challengeRateLimitKey,
-} from './enrollments.keys.js';
+} from '#modules/enrollments/enrollments.keys.js';
+import {
+  enrollmentSessionsIndexKey,
+  enrollmentTokenKey,
+} from '#modules/enrollments/enrollments.token.keys.js';
 import {
   composeOtpChallengeValue,
   computeOtpDigest,
   otpDigestMatches,
   parseOtpChallengeValue,
-} from './enrollments.otp-digest.js';
+} from '#modules/enrollments/enrollments.otp-digest.js';
+import {
+  computeTokenDigest,
+  generateEnrollmentToken,
+} from '#modules/enrollments/enrollments.token.js';
 import { EnrollmentStateMachine } from './enrollment-state-machine.service.js';
 import { EnrollmentStateMachineError } from './enrollment-state-machine.error.js';
 
@@ -140,7 +151,13 @@ export class EnrollmentsService {
   async verifyChallenge(
     phone: string,
     otp: string,
-  ): Promise<{ phoneNumber: string; publicId: string }> {
+  ): Promise<{
+    phoneNumber: string;
+    publicId: string;
+    accessToken: string;
+    tokenType: string;
+    expiresAt: string;
+  }> {
     const { maxVerifyAttempts, lockoutTtlSeconds, otpHmacSecret } =
       this.configService.getOrThrow<EnrollmentsConfig>(ENROLLMENTS_CONFIG);
 
@@ -182,16 +199,91 @@ export class EnrollmentsService {
     // form expire and re-verifies; that Option B path is documented below).
     const enrollment = await this.ensureEnrollment(phone);
 
+    // ENR-SEC-004 fix: only issue tokens for non-terminal enrollments.
+    // A PENDING_REVIEW / REJECTED / APPROVED enrollment must not receive a new
+    // token even if its expiresAt has not passed — those are terminal states.
+    // CR-02 fix: use INCOMPLETE_ENROLLMENT_STATUSES.has instead of unsafe `as never` cast.
+    if (!INCOMPLETE_ENROLLMENT_STATUSES.has(enrollment.status)) {
+      // For non-expirable statuses that are not EXPIRED (PENDING_REVIEW,
+      // REJECTED, APPROVED), reject with a generic step-not-allowed error
+      // so we don't leak which terminal state the enrollment is in.
+      throw new AppHttpException(
+        ErrorCode.EnrollmentStepNotAllowed,
+        this.i18n.t('enrollment.stepNotAllowed'),
+        HttpStatus.CONFLICT,
+      );
+    }
+
+    // Generate opaque enrollment access token (ADR-045).
+    // Token is bound to the internal enrollment ID, not the publicId.
+    // Expiration is min(issuedAt + 24h, enrollment.expiresAt).
+    const rawToken = generateEnrollmentToken();
+    const tokenDigest = computeTokenDigest(rawToken);
+    const issuedAt = new Date();
+    const enrollmentExpiresAt = enrollment.expiresAt.getTime();
+    const tokenMaxExpiresAt = issuedAt.getTime() + ENROLLMENT_TOKEN_MAX_TTL_MS;
+    const effectiveExpiresAt = new Date(Math.min(tokenMaxExpiresAt, enrollmentExpiresAt));
+    // ENR-SEC-002 fix: compute raw delta first; reject when delta <= 0 before clamping.
+    const deltaMs = effectiveExpiresAt.getTime() - issuedAt.getTime();
+    if (deltaMs <= 0) {
+      throw new AppHttpException(
+        ErrorCode.EnrollmentExpired,
+        this.i18n.t('enrollment.expired'),
+        HttpStatus.GONE,
+      );
+    }
+    const ttlSeconds = Math.max(1, Math.floor(deltaMs / 1000));
+
+    const scopes = 'enrollment:progress enrollment:advance';
+    const tokenKey = enrollmentTokenKey(tokenDigest);
+    const sessionIndexKey = enrollmentSessionsIndexKey(enrollment.id);
+    const issuedAtMs = issuedAt.getTime();
+    const expiresAtMs = effectiveExpiresAt.getTime();
+
+    const issueResult = await this.redisService.issueEnrollmentToken(
+      tokenKey,
+      sessionIndexKey,
+      tokenDigest,
+      enrollment.id,
+      scopes,
+      issuedAtMs.toString(),
+      expiresAtMs.toString(),
+      ttlSeconds,
+      MAX_ACTIVE_ENROLLMENT_TOKENS,
+    );
+
+    if (issueResult === 'capacity_exceeded') {
+      throw new AppHttpException(
+        ErrorCode.EnrollmentSessionLimitExceeded,
+        this.i18n.t('enrollment.sessionLimitExceeded'),
+        HttpStatus.CONFLICT,
+      );
+    }
+
+    if (issueResult === 'redis_error') {
+      throw new AppHttpException(
+        ErrorCode.ServiceUnavailable,
+        this.i18n.t('errors.details.serviceUnavailable'),
+        HttpStatus.SERVICE_UNAVAILABLE,
+      );
+    }
+
     // PublicId is the only client-visible Enrollment identifier (ADR-041).
     // It is never proof of authorization — authentication lives behind it.
-    return { phoneNumber: phone, publicId: enrollment.publicId };
+    return {
+      phoneNumber: phone,
+      publicId: enrollment.publicId,
+      accessToken: rawToken,
+      tokenType: 'Bearer',
+      expiresAt: effectiveExpiresAt.toISOString(),
+    };
   }
 
   /**
    * Submits a step for the given enrollment.
    *
    * Flow:
-   * 1. Load enrollment by publicId with pessimistic lock (for update) to
+   * 1. Load enrollment by internal ID with pessimistic lock (for update) to
    *    serialize concurrent step submissions and the expiration race.
    * 2. Run lazy expiration — if due, transition to EXPIRED and persist BEFORE
    *    mapping the rejection (master prompt §11.1 / DEFERRED _062 #2).
@@ -199,12 +291,11 @@ export class EnrollmentsService {
    * 4. Flush with optimistic locking (mapOptimisticLockError → VersionConflict).
    * 5. Return the updated enrollment state.
    *
-   * Authorization is explicitly deferred (master prompt §13.5): the endpoint
-   * uses publicId as the lookup key without ownership verification. This is a
-   * temporary BOLA exposure documented in DEFERRED.md.
+   * The enrollment is looked up by internal ID (from authenticated token context),
+   * ensuring the caller can only operate on their own enrollment.
    */
   async submitStep(
-    publicId: string,
+    enrollmentId: string,
     step: EnrollmentStep,
     now: Date,
     apply: (enrollment: Enrollment) => void,
@@ -219,7 +310,7 @@ export class EnrollmentsService {
     // through mapOptimisticLockError — the caller owns the try/catch).
     const enrollment = await this.em.findOneOrFail(
       Enrollment,
-      { publicId },
+      { id: enrollmentId },
       { lockMode: LockMode.PESSIMISTIC_WRITE },
     );
 
@@ -293,6 +384,39 @@ export class EnrollmentsService {
 
       // 3) Any other error — re-throw unchanged.
       throw error;
+    }
+
+    return {
+      publicId: enrollment.publicId,
+      status: enrollment.status,
+      currentStep: enrollment.currentStep,
+      expiresAt: enrollment.expiresAt.toISOString(),
+    };
+  }
+
+  /**
+   * Retrieves the current enrollment progress for an authenticated enrollment.
+   * The enrollment is looked up by internal ID (from the authenticated token context),
+   * ensuring the caller can only access their own enrollment.
+   */
+  async getProgress(enrollmentId: string): Promise<{
+    publicId: string;
+    status: string;
+    currentStep: string;
+    expiresAt: string;
+  }> {
+    const enrollment = await this.em.findOneOrFail(Enrollment, { id: enrollmentId });
+
+    // Run lazy expiration check (does not persist unless expired)
+    const now = new Date();
+    const wasExpired = this.stateMachine.expireIfDue(enrollment, now);
+    if (wasExpired) {
+      await this.em.flush();
+      throw new AppHttpException(
+        ErrorCode.EnrollmentExpired,
+        this.i18n.t('enrollment.expired'),
+        HttpStatus.GONE,
+      );
     }
 
     return {
@@ -378,9 +502,11 @@ export class EnrollmentsService {
    * - EXPIRED row → transition back to INITIAL, reset currentStep, refresh
    *   expiresAt to now() + ENROLLMENT_TTL_MS, then flush. Keeps historical
    *   EXPIRED rows out of the table (one less dead row, same invariant).
-   * - Any other status (INITIAL / IN_PROGRESS / PENDING_REVIEW / REJECTED /
-   *   APPROVED) → return as-is (idempotent reuse — the flow has already
-   *   advanced enough that the caller should not restart).
+   * - INITIAL / IN_PROGRESS row with past expiresAt → run lazy expiration,
+   *   flush, then reset to INITIAL with fresh expiresAt (CR-03 fix).
+   * - Any other status (IN_PROGRESS / PENDING_REVIEW / REJECTED / APPROVED)
+   *   → return as-is (idempotent reuse — the flow has already advanced enough
+   *   that the caller should not restart).
    *
    * This intentionally differs from the stricter Option B (throw when an
    * active enrollment already exists). Option B would force a user who let
@@ -420,6 +546,21 @@ export class EnrollmentsService {
       }
     }
 
+    // CR-03 fix: run lazy expiration for non-EXPIRED rows with past expiresAt.
+    // This ensures INITIAL/IN_PROGRESS rows with past expiresAt are transitioned
+    // to EXPIRED, then reset to INITIAL with a fresh expiresAt, releasing the phone.
+    if (existing.status !== ENROLLMENT_STATUS_EXPIRED) {
+      const now = new Date();
+      const wasExpired = this.stateMachine.expireIfDue(existing, now);
+      if (wasExpired) {
+        await this.em.flush();
+        // After lazy expiration, the row is EXPIRED — fall through to EXPIRED reset logic.
+        existing.status = ENROLLMENT_STATUS_EXPIRED;
+      }
+    }
+
+    // ENR-SEC-007 fix: wrap EXPIRED reset flush in try/catch for OptimisticLockError
+    // and retry the findOne to handle concurrent reset attempts.
     if (existing.status === ENROLLMENT_STATUS_EXPIRED) {
       // Reset to a fresh working session (DEFERRED _060 #4): only
       // phoneNumber is forwarded by explicit assignment; lifecycle fields are
@@ -430,10 +571,19 @@ export class EnrollmentsService {
       // ADR-041). The old expires_at is unreachable once status clears the
       // partial index predicate.
       existing.expiresAt = new Date(Date.now() + ENROLLMENT_TTL_MS);
-      await this.em.flush();
-      // Refresh to get updated optimistic lock version for immediate use.
-      await this.em.refresh(existing);
-      return existing;
+      try {
+        await this.em.flush();
+        // Refresh to get updated optimistic lock version for immediate use.
+        await this.em.refresh(existing);
+        return existing;
+      } catch (error) {
+        if (error instanceof OptimisticLockError) {
+          // Concurrent reset attempt lost the race — re-read and return the winner.
+          const retry = await this.em.findOne(Enrollment, { phoneNumber });
+          if (retry !== null) return retry;
+        }
+        throw error;
+      }
     }
 
     // Already active — return without mutation. Idempotent for repeated

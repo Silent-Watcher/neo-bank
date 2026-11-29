@@ -1,10 +1,13 @@
 import {
   Body,
   Controller,
+  Get,
+  Header,
   HttpCode,
   HttpStatus,
   Param,
   Post,
+  UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
@@ -14,6 +17,10 @@ import { seconds, Throttle } from '@nestjs/throttler';
 import { DeferredRateLimit } from '#src/shared/throttler/deferred-rate-limit.decorator.js';
 import { DeferredRateLimitInterceptor } from '#src/shared/throttler/deferred-rate-limit.interceptor.js';
 import { ZodValidationPipe } from '#src/shared/pipes/zod-validation.pipe.js';
+
+import { AppHttpException } from '#errors/app-http.exception.js';
+import { ErrorCode } from '#errors/error.code.js';
+import { I18nService } from '@nestjs/i18n';
 
 import { challengeIdempotentOptions } from './enrollments.idempotency.js';
 import type { ChallengeRequestBody, VerifyRequestBody } from './enrollments.schema.js';
@@ -39,7 +46,10 @@ import type {
   VideoVerificationStepBody,
   StepSubmissionResponse,
 } from './enrollments.schema.js';
-import { EnrollmentsService } from './enrollments.service.js';
+import { EnrollmentsService } from './services/enrollments.service.js';
+import { EnrollmentAuthGuard } from './guards/enrollment-auth.guard.js';
+import { RequireEnrollmentScope } from './decorators/require-enrollment-scope.decorator.js';
+import { getEnrollmentId, getEnrollmentPublicId } from './context/enrollment-access.context.js';
 
 import {
   SwaggerRequestEnrollmentChallenge,
@@ -52,12 +62,35 @@ import {
   SwaggerSubmitPassword,
   SwaggerSubmitOccupation,
   SwaggerSubmitVideoVerification,
+  SwaggerGetEnrollmentProgress,
 } from './enrollments.swagger.js';
 
 @ApiTags('enrollments')
 @Controller('enrollments')
 export class EnrollmentsController {
-  constructor(private readonly enrollmentsService: EnrollmentsService) {}
+  constructor(
+    private readonly enrollmentsService: EnrollmentsService,
+    private readonly i18n: I18nService,
+  ) {}
+
+  /**
+   * Verifies the request path's `publicId` matches the enrollment bound to the
+   * verified opaque token (ENR-SEC-001): the path identifier is never proof of
+   * authorization, so a mismatch throws a generic 403 `AppHttpException` —
+   * never a plain `Error` that surfaces as a distinguishable 500.
+   */
+  private assertOwnership(publicId: string): string {
+    const enrollmentId = getEnrollmentId();
+    const authPublicId = getEnrollmentPublicId();
+    if (!enrollmentId || !authPublicId || authPublicId !== publicId) {
+      throw new AppHttpException(
+        ErrorCode.Forbidden,
+        this.i18n.t('errors.details.forbidden'),
+        HttpStatus.FORBIDDEN,
+      );
+    }
+    return enrollmentId;
+  }
 
   @Post('challenge')
   @DeferredRateLimit()
@@ -72,14 +105,32 @@ export class EnrollmentsController {
     return this.enrollmentsService.requestChallenge(body.phoneNumber);
   }
 
+  // SECURITY REVIEW [ENR-SEC-018]: verify endpoint has @Throttle but no
+  // @DeferredRateLimit - the rate limit runs immediately, not after
+  // idempotency (verify has no @Idempotent). This is intentional since verify
+  // is not idempotent, but means each verify attempt consumes quota even on
+  // replay (which shouldn't happen without idempotency). The per-IP throttle
+  // (5/120s) is the primary DoS defense here.
   @Post('verify')
   @HttpCode(HttpStatus.CREATED)
   @Throttle({ short: { limit: 5, ttl: seconds(120) } })
+  @Header('Cache-Control', 'no-store')
   @SwaggerVerifyEnrollmentChallenge()
   verify(
     @Body(new ZodValidationPipe(verifyRequestSchema)) { phoneNumber, otp }: VerifyRequestBody,
   ) {
     return this.enrollmentsService.verifyChallenge(phoneNumber, otp);
+  }
+
+  @Get(':publicId/progress')
+  @UseGuards(EnrollmentAuthGuard)
+  @RequireEnrollmentScope('enrollment:progress')
+  @Header('Cache-Control', 'no-store')
+  @HttpCode(HttpStatus.OK)
+  @SwaggerGetEnrollmentProgress()
+  async getProgress(@Param('publicId') publicId: string): Promise<StepSubmissionResponse> {
+    const enrollmentId = this.assertOwnership(publicId);
+    return this.enrollmentsService.getProgress(enrollmentId) as Promise<StepSubmissionResponse>;
   }
 
   // ---- Step Submission Endpoints ----
@@ -91,15 +142,19 @@ export class EnrollmentsController {
   private static readonly STEP_RATE_LIMIT = { limit: 20, ttl: seconds(120) };
 
   @Post(':publicId/step/national-code')
+  @UseGuards(EnrollmentAuthGuard)
+  @RequireEnrollmentScope('enrollment:advance')
   @Throttle({ short: EnrollmentsController.STEP_RATE_LIMIT })
+  @Header('Cache-Control', 'no-store')
   @HttpCode(HttpStatus.OK)
   @SwaggerSubmitNationalCode()
   async submitNationalCode(
     @Param('publicId') publicId: string,
     @Body(new ZodValidationPipe(nationalCodeStepSchema)) body: NationalCodeStepBody,
   ): Promise<StepSubmissionResponse> {
+    const enrollmentId = this.assertOwnership(publicId);
     return this.enrollmentsService.submitStep(
-      publicId,
+      enrollmentId,
       'NATIONAL_CODE',
       new Date(),
       (enrollment) => {
@@ -109,42 +164,64 @@ export class EnrollmentsController {
   }
 
   @Post(':publicId/step/full-name')
+  @UseGuards(EnrollmentAuthGuard)
+  @RequireEnrollmentScope('enrollment:advance')
   @Throttle({ short: EnrollmentsController.STEP_RATE_LIMIT })
+  @Header('Cache-Control', 'no-store')
   @HttpCode(HttpStatus.OK)
   @SwaggerSubmitFullName()
   async submitFullName(
     @Param('publicId') publicId: string,
     @Body(new ZodValidationPipe(fullNameStepSchema)) body: FullNameStepBody,
   ): Promise<StepSubmissionResponse> {
-    return this.enrollmentsService.submitStep(publicId, 'FULL_NAME', new Date(), (enrollment) => {
-      enrollment.firstName = body.firstName;
-      enrollment.lastName = body.lastName;
-    });
+    const enrollmentId = this.assertOwnership(publicId);
+    return this.enrollmentsService.submitStep(
+      enrollmentId,
+      'FULL_NAME',
+      new Date(),
+      (enrollment) => {
+        enrollment.firstName = body.firstName;
+        enrollment.lastName = body.lastName;
+      },
+    );
   }
 
   @Post(':publicId/step/birth-date')
+  @UseGuards(EnrollmentAuthGuard)
+  @RequireEnrollmentScope('enrollment:advance')
   @Throttle({ short: EnrollmentsController.STEP_RATE_LIMIT })
+  @Header('Cache-Control', 'no-store')
   @HttpCode(HttpStatus.OK)
   @SwaggerSubmitBirthDate()
   async submitBirthDate(
     @Param('publicId') publicId: string,
     @Body(new ZodValidationPipe(birthDateStepSchema)) body: BirthDateStepBody,
   ): Promise<StepSubmissionResponse> {
-    return this.enrollmentsService.submitStep(publicId, 'BIRTH_DATE', new Date(), (enrollment) => {
-      enrollment.birthDate = body.birthDate;
-    });
+    const enrollmentId = this.assertOwnership(publicId);
+    return this.enrollmentsService.submitStep(
+      enrollmentId,
+      'BIRTH_DATE',
+      new Date(),
+      (enrollment) => {
+        enrollment.birthDate = body.birthDate;
+      },
+    );
   }
 
   @Post(':publicId/step/referral-code')
+  @UseGuards(EnrollmentAuthGuard)
+  @RequireEnrollmentScope('enrollment:advance')
   @Throttle({ short: EnrollmentsController.STEP_RATE_LIMIT })
+  @Header('Cache-Control', 'no-store')
   @HttpCode(HttpStatus.OK)
   @SwaggerSubmitReferralCode()
   async submitReferralCode(
     @Param('publicId') publicId: string,
     @Body(new ZodValidationPipe(referralCodeStepSchema)) body: ReferralCodeStepBody,
   ): Promise<StepSubmissionResponse> {
+    const enrollmentId = this.assertOwnership(publicId);
     return this.enrollmentsService.submitStep(
-      publicId,
+      enrollmentId,
       'REFERRAL_CODE',
       new Date(),
       (enrollment) => {
@@ -154,7 +231,10 @@ export class EnrollmentsController {
   }
 
   @Post(':publicId/step/username')
+  @UseGuards(EnrollmentAuthGuard)
+  @RequireEnrollmentScope('enrollment:advance')
   @Throttle({ short: EnrollmentsController.STEP_RATE_LIMIT })
+  @Header('Cache-Control', 'no-store')
   @HttpCode(HttpStatus.OK)
   @SwaggerSubmitUsername()
   async submitUsername(
@@ -162,13 +242,22 @@ export class EnrollmentsController {
     @Body(new ZodValidationPipe(usernameStepSchema)) body: UsernameStepBody,
   ): Promise<StepSubmissionResponse> {
     // The Zod schema already normalizes to lowercase (ADR-042).
-    return this.enrollmentsService.submitStep(publicId, 'USERNAME', new Date(), (enrollment) => {
-      enrollment.username = body.username;
-    });
+    const enrollmentId = this.assertOwnership(publicId);
+    return this.enrollmentsService.submitStep(
+      enrollmentId,
+      'USERNAME',
+      new Date(),
+      (enrollment) => {
+        enrollment.username = body.username;
+      },
+    );
   }
 
   @Post(':publicId/step/password')
+  @UseGuards(EnrollmentAuthGuard)
+  @RequireEnrollmentScope('enrollment:advance')
   @Throttle({ short: EnrollmentsController.STEP_RATE_LIMIT })
+  @Header('Cache-Control', 'no-store')
   @HttpCode(HttpStatus.OK)
   @SwaggerSubmitPassword()
   async submitPassword(
@@ -178,26 +267,44 @@ export class EnrollmentsController {
     // Hash the password before passing to the service (DEFERRED _061 #3: SEC-02,
     // CWE-20 — client input never reaches password_hash column verbatim).
     const passwordHash = await this.enrollmentsService.hashPassword(body.password);
-    return this.enrollmentsService.submitStep(publicId, 'PASSWORD', new Date(), (enrollment) => {
-      enrollment.passwordHash = passwordHash;
-    });
+    const enrollmentId = this.assertOwnership(publicId);
+    return this.enrollmentsService.submitStep(
+      enrollmentId,
+      'PASSWORD',
+      new Date(),
+      (enrollment) => {
+        enrollment.passwordHash = passwordHash;
+      },
+    );
   }
 
   @Post(':publicId/step/occupation')
+  @UseGuards(EnrollmentAuthGuard)
+  @RequireEnrollmentScope('enrollment:advance')
   @Throttle({ short: EnrollmentsController.STEP_RATE_LIMIT })
+  @Header('Cache-Control', 'no-store')
   @HttpCode(HttpStatus.OK)
   @SwaggerSubmitOccupation()
   async submitOccupation(
     @Param('publicId') publicId: string,
     @Body(new ZodValidationPipe(occupationStepSchema)) body: OccupationStepBody,
   ): Promise<StepSubmissionResponse> {
-    return this.enrollmentsService.submitStep(publicId, 'OCCUPATION', new Date(), (enrollment) => {
-      enrollment.occupation = body.occupation;
-    });
+    const enrollmentId = this.assertOwnership(publicId);
+    return this.enrollmentsService.submitStep(
+      enrollmentId,
+      'OCCUPATION',
+      new Date(),
+      (enrollment) => {
+        enrollment.occupation = body.occupation;
+      },
+    );
   }
 
   @Post(':publicId/step/video-verification')
+  @UseGuards(EnrollmentAuthGuard)
+  @RequireEnrollmentScope('enrollment:advance')
   @Throttle({ short: EnrollmentsController.STEP_RATE_LIMIT })
+  @Header('Cache-Control', 'no-store')
   @HttpCode(HttpStatus.OK)
   @SwaggerSubmitVideoVerification()
   async submitVideoVerification(
@@ -207,8 +314,14 @@ export class EnrollmentsController {
     // Video key is set by the deferred upload flow; for now we just complete
     // the step with an empty apply callback (the state machine handles the
     // COMPLETED transition and PENDING_REVIEW status).
-    return this.enrollmentsService.submitStep(publicId, 'VIDEO_VERIFICATION', new Date(), () => {
-      // videoKey will be set by the deferred upload integration
-    });
+    const enrollmentId = this.assertOwnership(publicId);
+    return this.enrollmentsService.submitStep(
+      enrollmentId,
+      'VIDEO_VERIFICATION',
+      new Date(),
+      () => {
+        // videoKey will be set by the deferred upload integration
+      },
+    );
   }
 }

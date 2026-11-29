@@ -90,18 +90,20 @@ describe('RedisThrottlerStorage (unit)', () => {
   });
 
   it.each([
-    ['not an array', 'nope'],
-    ['too short', [1, 60_000, 0]],
-    ['non-numeric hit count', ['x', 60_000, 0, 0]],
-    ['empty string number', [1, 60_000, 0, '']],
-    ['float value', [1.5, 60_000, 0, 0]],
-  ])('throws on a malformed script reply: %s', async (_description, reply) => {
+    ['not an array', 'nope', 'unexpected result'],
+    ['too short', [1, 60_000, 0], 'unexpected result'],
+    ['non-numeric hit count', ['x', 60_000, 0, 0], 'invalid totalHits'],
+    ['empty string number', [1, 60_000, 0, ''], 'invalid timeToBlockExpire'],
+    ['float value', [1.5, 60_000, 0, 0], 'invalid totalHits'],
+  ])('throws on a malformed script reply: %s', async (_description, reply, expectedMessage) => {
     // Arrange
     const { client } = stubClient(reply);
     const storage = new RedisThrottlerStorage(client);
 
     // Act & Assert: malformed results surface as errors, never as a fake
     // allow/deny verdict.
-    await expect(storage.increment('abc', 60_000, 1, 60_000, 'short')).rejects.toThrow();
+    await expect(storage.increment('abc', 60_000, 1, 60_000, 'short')).rejects.toThrow(
+      expectedMessage,
+    );
   });
 });

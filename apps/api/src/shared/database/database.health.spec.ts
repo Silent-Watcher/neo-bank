@@ -16,7 +16,7 @@ vi.mock('#config/env/env.config.js', () => ({
 }));
 
 function probeStub(outcome: DatabaseProbeOutcome) {
-  return { probe: vi.fn(async () => outcome) };
+  return { probe: vi.fn<() => Promise<DatabaseProbeOutcome>>(async () => outcome) };
 }
 
 async function createIndicator(probe: ReturnType<typeof probeStub>) {

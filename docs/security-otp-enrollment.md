@@ -1,8 +1,8 @@
 # Security Assessment: OTP Enrollment Flow
 
-**Date:** 2026-11-08 (updated 2026-11-10 for ADR-018 HMAC digest storage and ADR-019 verification hardening)
-**Scope:** `apps/api/src/modules/enrollments/` — OTP issuance (`POST /enrollments/challenge`) and verification (`POST /enrollments/verify`)
-**Related:** ADR-017 (OTP verification attempt lockout), ADR-018 (HMAC-SHA-256 digest storage), ADR-019 (conditional attempt counting + challenge identity), `.agents/rules/security-assessment.md`
+**Date:** 2026-11-08 (updated 2026-11-10 for ADR-018 HMAC digest storage and ADR-019 verification hardening; updated 2026-11-29 for ENROLLMENTS_SECURITY_AUDIT_REPORT.md remediation)
+**Scope:** `apps/api/src/modules/enrollments/` — OTP issuance (`POST /enrollments/challenge`), verification (`POST /enrollments/verify`), step submission (`POST /:publicId/step/*`), progress (`GET /:publicId/progress`), and enrollment access tokens
+**Related:** ADR-017 (OTP verification attempt lockout), ADR-018 (HMAC-SHA-256 digest storage), ADR-019 (conditional attempt counting + challenge identity), ADR-045 (Opaque Enrollment Access Tokens), ADR-046 (No Logout), ADR-047 (Five-Session Limit), ADR-048 (Enrollment Access Context), ENROLLMENTS_SECURITY_AUDIT_REPORT.md (21 findings ENR-SEC-001..021, all remediated), `.agents/rules/security-assessment.md`
 
 ---
 
@@ -151,6 +151,10 @@ Verified by Testcontainers tests (`test/enrollments-lockout.redis-spec.ts`): 6 c
 1. **OTP digest protection depends on the HMAC secret** (resolved from the former "OTP stored in plaintext in Redis" risk, ADR-018) — a Redis read-only compromise no longer exposes usable OTPs (§2.8 Scenario A), but if the secret is compromised alongside Redis, digests are brute-forceable at the OTP's ~19.78-bit entropy (§2.8 Scenario B). The secret must be provisioned and rotated outside Redis; rotating it invalidates pending OTPs (≤120 s of in-flight codes).
 2. **Lockout-triggering DoS** — see §2.5. Since ADR-019, triggering a lockout requires a live OTP challenge (an issuance quota slot), not just garbage requests; bounded by rate limits but still possible; monitor in production.
 3. **No SMS delivery yet** — OTP is never sent; the flow is not yet exposed to real users.
-4. **Per-IP throttles rely on `trustProxy`** — if misconfigured behind a proxy that doesn't set X-Forwarded-For, all clients share one IP bucket. Verified in `http-config.e2e-spec.ts`.
+4. **Per-IP throttles rely on `trustProxy`** — if misconfigured behind a proxy that doesn't set X-Forwarded-For, all clients share one IP bucket. Verified in `http-config.e2e-spec.ts`. **Production must set `TRUST_PROXY_PROXIES` to a strict allowlist of known proxy CIDRs** (ENR-SEC-021, deployment checklist in `ONBOARDING.md`).
 5. **Distributed brute force across many phones** — each phone is independently limited; global rate limiting exists via throttler but per-phone attack is the relevant threat here.
 6. **Redis write access remains disruptive** — digest storage does not prevent an attacker with Redis write access from deleting OTPs, copying keys (phone binding + challenge ID block cross-challenge digest substitution but not state poisoning), or triggering lockouts.
+7. **Enrollment token valid for terminal enrollments (mitigated)** — previously tokens remained valid for EXPIRED/REJECTED/APPROVED enrollments until their own TTL expired (ENR-SEC-004/008). Now `EnrollmentAuthGuard` validates enrollment DB status after token validation and rejects tokens for terminal-state enrollments.
+8. **Background expiration job not implemented** — lazy expiration only runs on request; stale EXPIRED rows can briefly block new enrollments via the partial unique index race window (ENR-SEC-014). A background job is required before production.
+9. **Cross-store atomicity gaps (accepted per ADR-045/047)** — OTP consumed but token not persisted, enrollment created but token issuance fails, response-loss slot leakage. Reconciliation design deferred.
+10. **No logout/revocation endpoint (intentional per ADR-046)** — compromised tokens usable until natural expiration (max 24h).

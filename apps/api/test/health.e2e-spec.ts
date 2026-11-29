@@ -10,7 +10,7 @@ describe('Health (e2e)', () => {
     const app = await createE2eTestApp(undefined, {
       configureModule: (builder) => {
         builder.overrideProvider(RedisService).useValue({
-          ping: vi.fn().mockResolvedValue('PONG'),
+          ping: vi.fn<() => Promise<string>>().mockResolvedValue('PONG'),
         });
       },
     });

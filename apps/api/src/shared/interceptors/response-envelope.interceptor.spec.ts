@@ -34,7 +34,7 @@ function createInterceptorContext(
     statusCode: fixture.statusCode ?? 200,
     writableEnded: fixture.writableEnded ?? false,
     headersSent: fixture.headersSent ?? false,
-    getHeader: vi.fn(() => fixture.contentType),
+    getHeader: vi.fn<() => string | undefined>(() => fixture.contentType),
   };
   // A stable handler reference, so tests can attach Reflect metadata to it
   // before the interceptor reads it back through getHandler().
@@ -43,7 +43,7 @@ function createInterceptorContext(
     switchToHttp: () => ({ getRequest: () => request, getResponse: () => reply }),
     getHandler: () => handler,
   } as unknown as ExecutionContext;
-  const nextHandle = vi.fn(() => of(handleResult));
+  const nextHandle = vi.fn<() => import('rxjs').Observable<unknown>>(() => of(handleResult));
 
   return { context, next: { handle: nextHandle }, nextHandle };
 }
@@ -51,7 +51,7 @@ function createInterceptorContext(
 async function interceptOnce(context: ExecutionContext, next: CallHandler): Promise<unknown> {
   // Catalog-consistency tests guarantee the real 'common.success' message;
   // the stub keeps this spec independent of the loader.
-  const i18n = { t: vi.fn(() => 'Success') } as unknown as I18nService;
+  const i18n = { t: vi.fn<() => string>(() => 'Success') } as unknown as I18nService;
   return new Promise((resolve) => {
     new ResponseEnvelopeInterceptor(i18n).intercept(context, next).subscribe(resolve);
   });
@@ -189,7 +189,7 @@ describe('ResponseEnvelopeInterceptor', () => {
     const reply = {
       writableEnded: false,
       headersSent: false,
-      getHeader: vi.fn(() => undefined),
+      getHeader: vi.fn<() => undefined>(() => undefined),
       get statusCode() {
         statusCodeReads += 1;
         return statusCodeReads === 1 ? 200 : 304;
@@ -221,7 +221,7 @@ describe('ResponseEnvelopeInterceptor', () => {
       statusCode: 200,
       writableEnded: false,
       headersSent: false,
-      getHeader: vi.fn(() => {
+      getHeader: vi.fn<() => string | undefined>(() => {
         getHeaderCalls += 1;
         return getHeaderCalls === 1 ? undefined : 'text/html; charset=utf-8';
       }),

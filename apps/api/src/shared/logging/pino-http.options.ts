@@ -6,6 +6,12 @@ import type { LogConfig } from '#config/log.config.js';
 // Central Pino/pino-http options: JSON by default, pino-pretty only where the
 // configuration enables it (development). Sensitive headers are redacted at
 // the logger level; request and response bodies are not logged.
+// Redaction inventory (Phase 4 of ENROLLMENTS_SECURITY_AUDIT_REPORT):
+// - auth: authorization header, cookies, API keys, x-auth-token
+// - enrollment access tokens ride in the Authorization header (already covered)
+// - response: set-cookie
+// Request/response bodies are NOT logged by pino-http (preserved property);
+// redaction is defense in depth for headers only.
 export function buildPinoHttpOptions(config: LogConfig): Options {
   const options: Options = {
     level: config.level,
@@ -15,6 +21,7 @@ export function buildPinoHttpOptions(config: LogConfig): Options {
         'req.headers.cookie',
         'req.headers["x-api-key"]',
         'req.headers["x-auth-token"]',
+        'req.headers["idempotency-key"]',
         'res.headers["set-cookie"]',
       ],
       censor: '[Redacted]',

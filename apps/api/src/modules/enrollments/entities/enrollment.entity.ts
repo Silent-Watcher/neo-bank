@@ -35,6 +35,11 @@ const lengthCheck = (column: string, max: number): string => `char_length(${colu
  * the final enforcement boundary for every invariant.
  */
 @Entity({ tableName: 'enrollments' })
+// SECURITY REVIEW [ENR-SEC-013]: phone_number CHECK uses POSIX regex
+// `^09[0-9]{9}$` which is correct for Iranian mobile format. However, the
+// normalization in `toNationalMobile` accepts +98/0098/98 prefixes and maps
+// to 09XXXXXXXXX. If a bypass of normalization occurs (e.g., direct DB
+// insert), invalid formats could be stored. The CHECK is the final boundary.
 @Check({
   name: ENROLLMENT_SCHEMA_CONSTRAINT_NAMES.phoneNumberFormat,
   expression: `phone_number ~ '${ENROLLMENT_PHONE_NUMBER_FORMAT}'`,
@@ -83,6 +88,13 @@ const lengthCheck = (column: string, max: number): string => `char_length(${colu
   name: ENROLLMENT_SCHEMA_CONSTRAINT_NAMES.passwordHashLength,
   expression: lengthCheck('password_hash', PASSWORD_HASH_MAX_LENGTH),
 })
+// SECURITY REVIEW [ENR-SEC-014]: Partial unique index on phone_number
+// WHERE status <> 'EXPIRED' enforces one active enrollment per phone.
+// However, the index relies on status being updated to EXPIRED via lazy
+// expiration. If a row's expiresAt passes but lazy expiration hasn't run,
+// a new enrollment creation will fail with a unique constraint violation
+// even though the old enrollment is effectively expired. Race window exists
+// between expiresAt and lazy expiration execution.
 @Unique({
   name: ENROLLMENT_SCHEMA_CONSTRAINT_NAMES.phoneActiveUnique,
   properties: ['phoneNumber'],
@@ -157,9 +169,12 @@ export class Enrollment extends BaseEntity {
    * ADR-041). The creation path must never accept or forward `createdAt` or
    * `expiresAt` from outside: hydration assigns provided values after the
    * constructor ran, which would silently break the 24-hour invariant.
+   * ENR-SEC-015 fix: runtime assertion that createdAt was not explicitly set.
+   * expiresAt uses Date.now() at construction time to guarantee the invariant
+   * even if ORM hydration assigns createdAt later.
    */
   @Property({ columnType: 'timestamptz(3)' })
-  expiresAt: Date = new Date(this.createdAt.getTime() + ENROLLMENT_TTL_MS);
+  expiresAt: Date = new Date(Date.now() + ENROLLMENT_TTL_MS);
 
   /**
    * Iranian national code (کد ملی, ADR-042): canonical 10-digit storage

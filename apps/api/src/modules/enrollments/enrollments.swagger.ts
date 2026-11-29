@@ -1,6 +1,7 @@
 import { HttpStatus, applyDecorators } from '@nestjs/common';
 import {
   ApiBadRequestResponse,
+  ApiBearerAuth,
   ApiBody,
   ApiHeader,
   ApiOkResponse,
@@ -86,7 +87,7 @@ export function SwaggerVerifyEnrollmentChallenge() {
     ApiOperation({
       summary: 'Verify an enrollment challenge',
       description:
-        'Verifies the six-digit OTP previously issued for the phone number. On success the stored code is consumed. Verification failures are deliberately generic: the response never reveals whether the code was missing, expired, incorrect, or blocked by an active lockout. After too many failed attempts (configurable, default 5) a lockout is set that blocks both verification and new OTP issuance for a configurable window (default 15 minutes).',
+        'Verifies the six-digit OTP previously issued for the phone number. On success the stored code is consumed and an opaque enrollment access token is issued. Verification failures are deliberately generic: the response never reveals whether the code was missing, expired, incorrect, or blocked by an active lockout. After too many failed attempts (configurable, default 5) a lockout is set that blocks both verification and new OTP issuance for a configurable window (default 15 minutes).',
     }),
     ApiBody({
       schema: verifyRequestJsonSchema,
@@ -96,7 +97,7 @@ export function SwaggerVerifyEnrollmentChallenge() {
     ApiResponse({
       status: HttpStatus.CREATED,
       description:
-        'Verification succeeded and the stored code was consumed; the enrollment for this phone now exists (or is reset to INITIAL if it had expired). Wrapped in the standard response envelope.',
+        'Verification succeeded and the stored code was consumed; the enrollment for this phone now exists (or is reset to INITIAL if it had expired). An opaque Bearer token is returned for accessing the enrollment. The response carries `Cache-Control: no-store` to prevent token caching. Wrapped in the standard response envelope.',
       schema: successEnvelopeSchema({
         type: 'object',
         properties: {
@@ -106,8 +107,22 @@ export function SwaggerVerifyEnrollmentChallenge() {
             format: 'uuid',
             example: '018f4b2e-7c0a-7d3f-a5b9-1e2c3d4f5a6b',
           },
+          accessToken: {
+            type: 'string',
+            description:
+              'Opaque enrollment access token. Include in Authorization header as Bearer token.',
+            example: 'a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6q7r8s9t0',
+          },
+          tokenType: { type: 'string', example: 'Bearer' },
+          expiresAt: {
+            type: 'string',
+            format: 'date-time',
+            description:
+              'Absolute token expiration (min of 24h from issuance and enrollment expiration).',
+            example: '2026-11-27T10:30:00.000Z',
+          },
         },
-        required: ['phoneNumber', 'publicId'],
+        required: ['phoneNumber', 'publicId', 'accessToken', 'tokenType', 'expiresAt'],
       }),
     }),
     ApiBadRequestResponse({
@@ -126,10 +141,11 @@ export function SwaggerVerifyEnrollmentChallenge() {
 
 export function SwaggerSubmitNationalCode() {
   return applyDecorators(
+    ApiBearerAuth('EnrollmentToken'),
     ApiOperation({
       summary: 'Submit national code step',
       description:
-        'Submits the Iranian national code (10 digits). This is the first step of the enrollment form. On success the enrollment advances to FULL_NAME and status becomes IN_PROGRESS.',
+        'Submits the Iranian national code (10 digits). This is the first step of the enrollment form. On success the enrollment advances to FULL_NAME and status becomes IN_PROGRESS. Requires a valid enrollment access token with the `enrollment:advance` scope.',
     }),
     ApiParam({
       name: 'publicId',
@@ -150,6 +166,18 @@ export function SwaggerSubmitNationalCode() {
       schema: problemDetailsSchema,
     }),
     ApiResponse({
+      status: HttpStatus.UNAUTHORIZED,
+      description:
+        'Missing, invalid, or expired enrollment access token. Served as RFC 9457 Problem Details.',
+      schema: problemDetailsSchema,
+    }),
+    ApiResponse({
+      status: HttpStatus.FORBIDDEN,
+      description:
+        'Token lacks the required `enrollment:advance` scope or publicId does not match the authenticated enrollment.',
+      schema: problemDetailsSchema,
+    }),
+    ApiResponse({
       status: HttpStatus.CONFLICT,
       description:
         'Step not allowed in current state (expired, wrong step order, non-receptive status), or national code already enrolled. Served as RFC 9457 Problem Details.',
@@ -163,8 +191,7 @@ export function SwaggerSubmitNationalCode() {
     }),
     ApiResponse({
       status: HttpStatus.NOT_FOUND,
-      description:
-        'Enrollment not found (invalid publicId or insufficient authorization — BOLA exposure per DEFERRED.md; auth deferred).',
+      description: 'Enrollment not found.',
       schema: problemDetailsSchema,
     }),
     ApiResponse({
@@ -177,10 +204,11 @@ export function SwaggerSubmitNationalCode() {
 
 export function SwaggerSubmitFullName() {
   return applyDecorators(
+    ApiBearerAuth('EnrollmentToken'),
     ApiOperation({
       summary: 'Submit full name step',
       description:
-        "Submits the customer's first and last name. On success the enrollment advances to BIRTH_DATE.",
+        "Submits the customer's first and last name. On success the enrollment advances to BIRTH_DATE. Requires a valid enrollment access token with the `enrollment:advance` scope.",
     }),
     ApiParam({
       name: 'publicId',
@@ -201,6 +229,18 @@ export function SwaggerSubmitFullName() {
       schema: problemDetailsSchema,
     }),
     ApiResponse({
+      status: HttpStatus.UNAUTHORIZED,
+      description:
+        'Missing, invalid, or expired enrollment access token. Served as RFC 9457 Problem Details.',
+      schema: problemDetailsSchema,
+    }),
+    ApiResponse({
+      status: HttpStatus.FORBIDDEN,
+      description:
+        'Token lacks the required `enrollment:advance` scope or publicId does not match the authenticated enrollment.',
+      schema: problemDetailsSchema,
+    }),
+    ApiResponse({
       status: HttpStatus.CONFLICT,
       description: 'Step not allowed in current state. Served as RFC 9457 Problem Details.',
       schema: problemDetailsSchema,
@@ -212,7 +252,7 @@ export function SwaggerSubmitFullName() {
     }),
     ApiResponse({
       status: HttpStatus.NOT_FOUND,
-      description: 'Enrollment not found (BOLA exposure — auth deferred).',
+      description: 'Enrollment not found.',
       schema: problemDetailsSchema,
     }),
     ApiResponse({
@@ -225,10 +265,11 @@ export function SwaggerSubmitFullName() {
 
 export function SwaggerSubmitBirthDate() {
   return applyDecorators(
+    ApiBearerAuth('EnrollmentToken'),
     ApiOperation({
       summary: 'Submit birth date step',
       description:
-        "Submits the customer's birth date (YYYY-MM-DD). On success the enrollment advances to REFERRAL_CODE.",
+        "Submits the customer's birth date (YYYY-MM-DD). On success the enrollment advances to REFERRAL_CODE. Requires a valid enrollment access token with the `enrollment:advance` scope.",
     }),
     ApiParam({
       name: 'publicId',
@@ -249,6 +290,18 @@ export function SwaggerSubmitBirthDate() {
       schema: problemDetailsSchema,
     }),
     ApiResponse({
+      status: HttpStatus.UNAUTHORIZED,
+      description:
+        'Missing, invalid, or expired enrollment access token. Served as RFC 9457 Problem Details.',
+      schema: problemDetailsSchema,
+    }),
+    ApiResponse({
+      status: HttpStatus.FORBIDDEN,
+      description:
+        'Token lacks the required `enrollment:advance` scope or publicId does not match the authenticated enrollment.',
+      schema: problemDetailsSchema,
+    }),
+    ApiResponse({
       status: HttpStatus.CONFLICT,
       description: 'Step not allowed in current state. Served as RFC 9457 Problem Details.',
       schema: problemDetailsSchema,
@@ -260,7 +313,7 @@ export function SwaggerSubmitBirthDate() {
     }),
     ApiResponse({
       status: HttpStatus.NOT_FOUND,
-      description: 'Enrollment not found (BOLA exposure — auth deferred).',
+      description: 'Enrollment not found.',
       schema: problemDetailsSchema,
     }),
     ApiResponse({
@@ -273,10 +326,11 @@ export function SwaggerSubmitBirthDate() {
 
 export function SwaggerSubmitReferralCode() {
   return applyDecorators(
+    ApiBearerAuth('EnrollmentToken'),
     ApiOperation({
       summary: 'Submit referral code step',
       description:
-        'Submits an optional referral code (max 20 characters). On success the enrollment advances to USERNAME.',
+        'Submits an optional referral code (max 20 characters). On success the enrollment advances to USERNAME. Requires a valid enrollment access token with the `enrollment:advance` scope.',
     }),
     ApiParam({
       name: 'publicId',
@@ -297,6 +351,18 @@ export function SwaggerSubmitReferralCode() {
       schema: problemDetailsSchema,
     }),
     ApiResponse({
+      status: HttpStatus.UNAUTHORIZED,
+      description:
+        'Missing, invalid, or expired enrollment access token. Served as RFC 9457 Problem Details.',
+      schema: problemDetailsSchema,
+    }),
+    ApiResponse({
+      status: HttpStatus.FORBIDDEN,
+      description:
+        'Token lacks the required `enrollment:advance` scope or publicId does not match the authenticated enrollment.',
+      schema: problemDetailsSchema,
+    }),
+    ApiResponse({
       status: HttpStatus.CONFLICT,
       description: 'Step not allowed in current state. Served as RFC 9457 Problem Details.',
       schema: problemDetailsSchema,
@@ -308,7 +374,7 @@ export function SwaggerSubmitReferralCode() {
     }),
     ApiResponse({
       status: HttpStatus.NOT_FOUND,
-      description: 'Enrollment not found (BOLA exposure — auth deferred).',
+      description: 'Enrollment not found.',
       schema: problemDetailsSchema,
     }),
     ApiResponse({
@@ -321,10 +387,11 @@ export function SwaggerSubmitReferralCode() {
 
 export function SwaggerSubmitUsername() {
   return applyDecorators(
+    ApiBearerAuth('EnrollmentToken'),
     ApiOperation({
       summary: 'Submit username step',
       description:
-        'Submits the desired username (3-30 lowercase alphanumeric with . _ -). The username is normalized to lowercase before persistence. On success the enrollment advances to PASSWORD.',
+        'Submits the desired username (3-30 lowercase alphanumeric with . _ -). The username is normalized to lowercase before persistence. On success the enrollment advances to PASSWORD. Requires a valid enrollment access token with the `enrollment:advance` scope.',
     }),
     ApiParam({
       name: 'publicId',
@@ -346,6 +413,18 @@ export function SwaggerSubmitUsername() {
       schema: problemDetailsSchema,
     }),
     ApiResponse({
+      status: HttpStatus.UNAUTHORIZED,
+      description:
+        'Missing, invalid, or expired enrollment access token. Served as RFC 9457 Problem Details.',
+      schema: problemDetailsSchema,
+    }),
+    ApiResponse({
+      status: HttpStatus.FORBIDDEN,
+      description:
+        'Token lacks the required `enrollment:advance` scope or publicId does not match the authenticated enrollment.',
+      schema: problemDetailsSchema,
+    }),
+    ApiResponse({
       status: HttpStatus.CONFLICT,
       description:
         'Step not allowed in current state, or username already taken. Served as RFC 9457 Problem Details.',
@@ -358,7 +437,7 @@ export function SwaggerSubmitUsername() {
     }),
     ApiResponse({
       status: HttpStatus.NOT_FOUND,
-      description: 'Enrollment not found (BOLA exposure — auth deferred).',
+      description: 'Enrollment not found.',
       schema: problemDetailsSchema,
     }),
     ApiResponse({
@@ -371,10 +450,11 @@ export function SwaggerSubmitUsername() {
 
 export function SwaggerSubmitPassword() {
   return applyDecorators(
+    ApiBearerAuth('EnrollmentToken'),
     ApiOperation({
       summary: 'Submit password step',
       description:
-        'Submits the plaintext password (min 8 chars, max 72, at least one letter and one digit). The service hashes it with Argon2id (memory 19456 KiB, time cost 2, parallelism 1) before persisting. On success the enrollment advances to OCCUPATION.',
+        'Submits the plaintext password (min 8 chars, max 72, at least one letter and one digit). The service hashes it with Argon2id (memory 19456 KiB, time cost 2, parallelism 1) before persisting. On success the enrollment advances to OCCUPATION. Requires a valid enrollment access token with the `enrollment:advance` scope.',
     }),
     ApiParam({
       name: 'publicId',
@@ -395,6 +475,18 @@ export function SwaggerSubmitPassword() {
       schema: problemDetailsSchema,
     }),
     ApiResponse({
+      status: HttpStatus.UNAUTHORIZED,
+      description:
+        'Missing, invalid, or expired enrollment access token. Served as RFC 9457 Problem Details.',
+      schema: problemDetailsSchema,
+    }),
+    ApiResponse({
+      status: HttpStatus.FORBIDDEN,
+      description:
+        'Token lacks the required `enrollment:advance` scope or publicId does not match the authenticated enrollment.',
+      schema: problemDetailsSchema,
+    }),
+    ApiResponse({
       status: HttpStatus.CONFLICT,
       description: 'Step not allowed in current state. Served as RFC 9457 Problem Details.',
       schema: problemDetailsSchema,
@@ -406,7 +498,7 @@ export function SwaggerSubmitPassword() {
     }),
     ApiResponse({
       status: HttpStatus.NOT_FOUND,
-      description: 'Enrollment not found (BOLA exposure — auth deferred).',
+      description: 'Enrollment not found.',
       schema: problemDetailsSchema,
     }),
     ApiResponse({
@@ -419,10 +511,11 @@ export function SwaggerSubmitPassword() {
 
 export function SwaggerSubmitOccupation() {
   return applyDecorators(
+    ApiBearerAuth('EnrollmentToken'),
     ApiOperation({
       summary: 'Submit occupation step',
       description:
-        "Submits the customer's occupation (free text, max 100 characters). On success the enrollment advances to VIDEO_VERIFICATION.",
+        "Submits the customer's occupation (free text, max 100 characters). On success the enrollment advances to VIDEO_VERIFICATION. Requires a valid enrollment access token with the `enrollment:advance` scope.",
     }),
     ApiParam({
       name: 'publicId',
@@ -443,6 +536,18 @@ export function SwaggerSubmitOccupation() {
       schema: problemDetailsSchema,
     }),
     ApiResponse({
+      status: HttpStatus.UNAUTHORIZED,
+      description:
+        'Missing, invalid, or expired enrollment access token. Served as RFC 9457 Problem Details.',
+      schema: problemDetailsSchema,
+    }),
+    ApiResponse({
+      status: HttpStatus.FORBIDDEN,
+      description:
+        'Token lacks the required `enrollment:advance` scope or publicId does not match the authenticated enrollment.',
+      schema: problemDetailsSchema,
+    }),
+    ApiResponse({
       status: HttpStatus.CONFLICT,
       description: 'Step not allowed in current state. Served as RFC 9457 Problem Details.',
       schema: problemDetailsSchema,
@@ -454,7 +559,55 @@ export function SwaggerSubmitOccupation() {
     }),
     ApiResponse({
       status: HttpStatus.NOT_FOUND,
-      description: 'Enrollment not found (BOLA exposure — auth deferred).',
+      description: 'Enrollment not found.',
+      schema: problemDetailsSchema,
+    }),
+    ApiResponse({
+      status: HttpStatus.TOO_MANY_REQUESTS,
+      description: 'Per-IP rate limit exceeded.',
+      schema: problemDetailsSchema,
+    }),
+  );
+}
+
+export function SwaggerGetEnrollmentProgress() {
+  return applyDecorators(
+    ApiBearerAuth('EnrollmentToken'),
+    ApiOperation({
+      summary: 'Get enrollment progress',
+      description:
+        'Retrieves the current progress of the authenticated enrollment. Requires a valid enrollment access token with the `enrollment:progress` scope. The token is bound to the enrollment identified by the `publicId` path parameter; cross-enrollment access is prevented.',
+    }),
+    ApiParam({
+      name: 'publicId',
+      type: 'string',
+      format: 'uuid',
+      description: 'The enrollment public identifier returned from verify.',
+    }),
+    ApiOkResponse({
+      description: 'Enrollment progress retrieved successfully.',
+      schema: stepSubmissionResponseSchema,
+    }),
+    ApiResponse({
+      status: HttpStatus.UNAUTHORIZED,
+      description:
+        'Missing, invalid, or expired enrollment access token. Served as RFC 9457 Problem Details.',
+      schema: problemDetailsSchema,
+    }),
+    ApiResponse({
+      status: HttpStatus.FORBIDDEN,
+      description:
+        'Token lacks the required `enrollment:progress` scope or publicId does not match the authenticated enrollment.',
+      schema: problemDetailsSchema,
+    }),
+    ApiResponse({
+      status: HttpStatus.GONE,
+      description: 'Enrollment has expired and can no longer be continued.',
+      schema: problemDetailsSchema,
+    }),
+    ApiResponse({
+      status: HttpStatus.NOT_FOUND,
+      description: 'Enrollment not found.',
       schema: problemDetailsSchema,
     }),
     ApiResponse({
@@ -467,10 +620,11 @@ export function SwaggerSubmitOccupation() {
 
 export function SwaggerSubmitVideoVerification() {
   return applyDecorators(
+    ApiBearerAuth('EnrollmentToken'),
     ApiOperation({
       summary: 'Submit video verification step (completes the form)',
       description:
-        'Completes the enrollment form. No client payload — the server records the video storage reference (videoKey) from the upload flow (deferred). On success the enrollment transitions to PENDING_REVIEW with currentStep = COMPLETED.',
+        'Completes the enrollment form. No client payload — the server records the video storage reference (videoKey) from the upload flow (deferred). On success the enrollment transitions to PENDING_REVIEW with currentStep = COMPLETED. Requires a valid enrollment access token with the `enrollment:advance` scope.',
     }),
     ApiParam({
       name: 'publicId',
@@ -492,6 +646,18 @@ export function SwaggerSubmitVideoVerification() {
       schema: problemDetailsSchema,
     }),
     ApiResponse({
+      status: HttpStatus.UNAUTHORIZED,
+      description:
+        'Missing, invalid, or expired enrollment access token. Served as RFC 9457 Problem Details.',
+      schema: problemDetailsSchema,
+    }),
+    ApiResponse({
+      status: HttpStatus.FORBIDDEN,
+      description:
+        'Token lacks the required `enrollment:advance` scope or publicId does not match the authenticated enrollment.',
+      schema: problemDetailsSchema,
+    }),
+    ApiResponse({
       status: HttpStatus.CONFLICT,
       description: 'Step not allowed in current state. Served as RFC 9457 Problem Details.',
       schema: problemDetailsSchema,
@@ -503,7 +669,7 @@ export function SwaggerSubmitVideoVerification() {
     }),
     ApiResponse({
       status: HttpStatus.NOT_FOUND,
-      description: 'Enrollment not found (BOLA exposure — auth deferred).',
+      description: 'Enrollment not found.',
       schema: problemDetailsSchema,
     }),
     ApiResponse({

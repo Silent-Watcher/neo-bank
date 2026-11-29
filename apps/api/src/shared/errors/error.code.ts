@@ -6,7 +6,12 @@ export enum ErrorCode {
   ApplicationError = 'APPLICATION_ERROR',
   BadRequest = 'BAD_REQUEST',
   EnrollmentExpired = 'ENROLLMENT_EXPIRED',
+  EnrollmentSessionLimitExceeded = 'ENROLLMENT_SESSION_LIMIT_EXCEEDED',
   EnrollmentStepNotAllowed = 'ENROLLMENT_STEP_NOT_ALLOWED',
+  EnrollmentTokenExpired = 'ENROLLMENT_TOKEN_EXPIRED',
+  EnrollmentTokenInvalid = 'ENROLLMENT_TOKEN_INVALID',
+  EnrollmentScopeInsufficient = 'ENROLLMENT_SCOPE_INSUFFICIENT',
+  Forbidden = 'FORBIDDEN',
   IdempotencyKeyInUse = 'IDEMPOTENCY_KEY_IN_USE',
   IdempotencyKeyInvalid = 'IDEMPOTENCY_KEY_INVALID',
   IdempotencyKeyRequired = 'IDEMPOTENCY_KEY_REQUIRED',
@@ -18,6 +23,7 @@ export enum ErrorCode {
   OtpVerificationFailed = 'OTP_VERIFICATION_FAILED',
   RateLimited = 'RATE_LIMITED',
   ServiceUnavailable = 'SERVICE_UNAVAILABLE',
+  Unauthorized = 'UNAUTHORIZED',
   VersionConflict = 'VERSION_CONFLICT',
 }
 
@@ -41,7 +47,12 @@ export const APPLICATION_ERROR_PROBLEM_TYPE = '/problems/application-error';
 const ERROR_CODE_PROBLEM_TYPES: ReadonlyMap<ErrorCode, string> = new Map([
   [ErrorCode.ApplicationError, APPLICATION_ERROR_PROBLEM_TYPE],
   [ErrorCode.EnrollmentExpired, APPLICATION_ERROR_PROBLEM_TYPE],
+  [ErrorCode.EnrollmentSessionLimitExceeded, APPLICATION_ERROR_PROBLEM_TYPE],
   [ErrorCode.EnrollmentStepNotAllowed, APPLICATION_ERROR_PROBLEM_TYPE],
+  [ErrorCode.EnrollmentTokenExpired, APPLICATION_ERROR_PROBLEM_TYPE],
+  [ErrorCode.EnrollmentTokenInvalid, APPLICATION_ERROR_PROBLEM_TYPE],
+  [ErrorCode.EnrollmentScopeInsufficient, APPLICATION_ERROR_PROBLEM_TYPE],
+  [ErrorCode.Forbidden, APPLICATION_ERROR_PROBLEM_TYPE],
   [ErrorCode.IdempotencyKeyInUse, APPLICATION_ERROR_PROBLEM_TYPE],
   [ErrorCode.IdempotencyKeyInvalid, APPLICATION_ERROR_PROBLEM_TYPE],
   [ErrorCode.IdempotencyKeyRequired, APPLICATION_ERROR_PROBLEM_TYPE],
@@ -52,6 +63,7 @@ const ERROR_CODE_PROBLEM_TYPES: ReadonlyMap<ErrorCode, string> = new Map([
   [ErrorCode.OtpVerificationFailed, APPLICATION_ERROR_PROBLEM_TYPE],
   [ErrorCode.RateLimited, APPLICATION_ERROR_PROBLEM_TYPE],
   [ErrorCode.ServiceUnavailable, APPLICATION_ERROR_PROBLEM_TYPE],
+  [ErrorCode.Unauthorized, APPLICATION_ERROR_PROBLEM_TYPE],
   [ErrorCode.VersionConflict, APPLICATION_ERROR_PROBLEM_TYPE],
 ]);
 
@@ -64,7 +76,12 @@ export function problemTypeForErrorCode(code: ErrorCode): string | undefined {
 const ERROR_CODE_TITLES: ReadonlyMap<ErrorCode, string> = new Map([
   [ErrorCode.ApplicationError, 'Application Error'],
   [ErrorCode.EnrollmentExpired, 'Enrollment Expired'],
+  [ErrorCode.EnrollmentSessionLimitExceeded, 'Session Limit Exceeded'],
   [ErrorCode.EnrollmentStepNotAllowed, 'Enrollment Step Not Allowed'],
+  [ErrorCode.EnrollmentTokenExpired, 'Token Expired'],
+  [ErrorCode.EnrollmentTokenInvalid, 'Invalid Token'],
+  [ErrorCode.EnrollmentScopeInsufficient, 'Insufficient Scope'],
+  [ErrorCode.Forbidden, 'Forbidden'],
   [ErrorCode.IdempotencyKeyInUse, 'Idempotency Key In Use'],
   [ErrorCode.IdempotencyKeyInvalid, 'Invalid Idempotency Key'],
   [ErrorCode.IdempotencyKeyRequired, 'Idempotency Key Required'],
@@ -75,6 +92,7 @@ const ERROR_CODE_TITLES: ReadonlyMap<ErrorCode, string> = new Map([
   [ErrorCode.OtpVerificationFailed, 'Verification Failed'],
   [ErrorCode.RateLimited, 'Too Many Requests'],
   [ErrorCode.ServiceUnavailable, 'Service Unavailable'],
+  [ErrorCode.Unauthorized, 'Unauthorized'],
   [ErrorCode.VersionConflict, 'Version Conflict'],
 ]);
 
@@ -85,13 +103,18 @@ export function titleForErrorCode(code: ErrorCode): string | undefined {
 // Catalog keys for the translated titles (ADR-021). `buildProblemDetails`
 // emits the English title above; the exception filter replaces it with the
 // message for the request's locale. Codes without an application-specific
-// title (`BadRequest`, `NotFound`, `ServiceUnavailable`) are absent by
-// design: the filter then falls back to the status-based `errors.status.*`
-// keys, which serve as the title source for those codes.
+// title (`BadRequest`, `NotFound`, `ServiceUnavailable`, `Unauthorized`,
+// `RateLimited`) are absent by design: the filter then falls back to the
+// status-based `errors.status.*` keys, which serve as the title source for those codes.
 const ERROR_CODE_TITLE_KEYS: ReadonlyMap<ErrorCode, I18nKey> = new Map([
   [ErrorCode.ApplicationError, 'errors.titles.applicationError'],
   [ErrorCode.EnrollmentExpired, 'errors.titles.enrollmentExpired'],
+  [ErrorCode.EnrollmentSessionLimitExceeded, 'errors.titles.enrollmentSessionLimitExceeded'],
   [ErrorCode.EnrollmentStepNotAllowed, 'errors.titles.enrollmentStepNotAllowed'],
+  [ErrorCode.EnrollmentTokenExpired, 'errors.titles.enrollmentTokenExpired'],
+  [ErrorCode.EnrollmentTokenInvalid, 'errors.titles.enrollmentTokenInvalid'],
+  [ErrorCode.EnrollmentScopeInsufficient, 'errors.titles.enrollmentScopeInsufficient'],
+  [ErrorCode.Forbidden, 'errors.titles.forbidden'],
   [ErrorCode.IdempotencyKeyInUse, 'errors.titles.idempotencyKeyInUse'],
   [ErrorCode.IdempotencyKeyInvalid, 'errors.titles.idempotencyKeyInvalid'],
   [ErrorCode.IdempotencyKeyRequired, 'errors.titles.idempotencyKeyRequired'],
@@ -100,7 +123,6 @@ const ERROR_CODE_TITLE_KEYS: ReadonlyMap<ErrorCode, I18nKey> = new Map([
   [ErrorCode.InvalidRequestId, 'errors.titles.invalidRequestId'],
   [ErrorCode.OtpRateLimitExceeded, 'errors.titles.otpRateLimitExceeded'],
   [ErrorCode.OtpVerificationFailed, 'errors.titles.otpVerificationFailed'],
-  [ErrorCode.RateLimited, 'errors.titles.rateLimited'],
   [ErrorCode.VersionConflict, 'errors.titles.versionConflict'],
 ]);
 

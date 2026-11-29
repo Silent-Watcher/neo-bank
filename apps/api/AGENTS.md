@@ -493,6 +493,127 @@ pnpm db:migration:up     # apply pending migrations
 pnpm db:migration:down   # revert the most recent migration
 ```
 
+## Architectural Rules (Enrollment Security Remediation)
+
+The following rules are permanent and apply to every current and future NestJS
+feature module. They were codified during the enrollment security remediation
+and architectural refactoring.
+
+### 5.1. One Controller per Module
+
+**A feature module must have exactly one controller file by default.**
+
+The standard structure is:
+
+`src/modules/<feature>/<feature>.controller.ts`
+
+Creating multiple controller files for one feature module is considered an
+architectural anti-pattern.
+
+A larger endpoint count, multiple business operations, or a desire to divide a
+controller into smaller files does not justify creating additional controllers.
+
+If there is an exceptional technical reason to have more than one controller in
+a feature module:
+
+1. Explain the actual architectural necessity.
+2. Describe the alternatives.
+3. Explain why a single controller is insufficient.
+4. Obtain explicit developer approval before creating the additional controller.
+
+Never make this exception unilaterally.
+
+### 5.2. Service Organization
+
+A feature module may contain multiple service classes.
+
+All service classes and their corresponding unit tests must live inside the
+feature's `services/` directory.
+
+For example:
+
+`src/modules/enrollments/services/`
+
+The organization should follow this pattern:
+
+- `enrollments.service.ts`
+- `enrollments.service.spec.ts`
+- `enrollment-step.service.ts`
+- `enrollment-step.service.spec.ts`
+- `enrollment-token.service.ts`
+- `enrollment-token.service.spec.ts`
+
+The actual number and names of service classes must follow the responsibilities
+identified in the feature.
+
+Do not create unnecessary services just to increase modularity.
+
+The rule applies to all service classes, including domain services that follow
+the project's service naming convention.
+
+Entities remain inside `entities/`.
+
+Controllers remain in the feature module root.
+
+Other files should remain in their appropriate locations according to their
+responsibilities.
+
+The purpose is to make the feature's structure predictable and keep service
+implementations and their unit tests together.
+
+### 5.3. SOLID Principles
+
+SOLID principles are mandatory architectural guidelines for designing classes
+and implementing their methods.
+
+They are particularly important for application service classes.
+
+Apply them pragmatically:
+
+**Single Responsibility Principle**
+
+Each class should have one coherent responsibility and one primary reason to
+change.
+
+Do not create a God Service that combines unrelated responsibilities.
+
+**Open/Closed Principle**
+
+Prefer designs that allow genuine extension without repeatedly modifying
+unrelated behavior.
+
+Do not introduce speculative extension mechanisms without an actual requirement.
+
+**Liskov Substitution Principle**
+
+When inheritance or substitutable implementations are used, every implementation
+must preserve the behavioral contract of its abstraction.
+
+Do not introduce inheritance simply to share code.
+
+**Interface Segregation Principle**
+
+Keep interfaces focused on the responsibilities their consumers actually need.
+
+Avoid large interfaces that force consumers to depend on unrelated methods.
+
+**Dependency Inversion Principle**
+
+Use constructor-based dependency injection and keep high-level business logic
+independent of low-level infrastructure details.
+
+Do not access dependencies through a service locator.
+
+Do not create artificial interfaces for every class. Introduce abstractions
+when there is a concrete boundary, substitution requirement, or
+dependency-management benefit.
+
+SOLID must be applied alongside the existing DRY, YAGNI, and KISS rules.
+
+Do not overengineer the module in the name of SOLID.
+
+---
+
 ## Constraints
 
 - Follow the decision records in [../../DECISIONS.md](../../DECISIONS.md) —

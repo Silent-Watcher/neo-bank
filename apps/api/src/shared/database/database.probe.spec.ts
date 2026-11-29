@@ -26,8 +26,10 @@ type PoolStub = {
 
 function createClient(queryImplementation?: () => Promise<unknown>): ClientStub {
   return {
-    query: vi.fn(queryImplementation ?? (() => Promise.resolve({ rows: [{ '?column?': 1 }] }))),
-    release: vi.fn(),
+    query: vi.fn<() => Promise<unknown>>(
+      queryImplementation ?? (() => Promise.resolve({ rows: [{ '?column?': 1 }] })),
+    ),
+    release: vi.fn<() => void>(),
   };
 }
 
@@ -53,7 +55,7 @@ describe('DatabaseHealthProbe', () => {
   it('runs the transaction-scoped statement deadline probe and releases the client cleanly', async () => {
     // Arrange
     const client = createClient();
-    const pool = { connect: vi.fn(async () => client) };
+    const pool = { connect: vi.fn<() => Promise<ClientStub>>(async () => client) };
     const probe = await createProbe(pool);
 
     // Act
@@ -72,7 +74,7 @@ describe('DatabaseHealthProbe', () => {
   it('releases the client with the error and reports the failure when the query rejects', async () => {
     // Arrange
     const client = createClient(() => Promise.reject(new Error('boom')));
-    const pool = { connect: vi.fn(async () => client) };
+    const pool = { connect: vi.fn<() => Promise<ClientStub>>(async () => client) };
     const probe = await createProbe(pool);
 
     // Act
@@ -87,7 +89,7 @@ describe('DatabaseHealthProbe', () => {
   it('stringifies non-error rejections into the failure reason', async () => {
     // Arrange
     const client = createClient(() => Promise.reject('boom'));
-    const pool = { connect: vi.fn(async () => client) };
+    const pool = { connect: vi.fn<() => Promise<ClientStub>>(async () => client) };
     const probe = await createProbe(pool);
 
     // Act
@@ -100,7 +102,7 @@ describe('DatabaseHealthProbe', () => {
   it('reports the acquisition failure without releasing anything', async () => {
     // Arrange — the pool acquisition itself fails (e.g. the dial timeout).
     const pool = {
-      connect: vi.fn(async () => {
+      connect: vi.fn<() => Promise<ClientStub>>(async () => {
         throw new Error('Connection terminated due to connection timeout');
       }),
     };
@@ -121,7 +123,7 @@ describe('DatabaseHealthProbe', () => {
     // settles. Fake timers fire the deadline without real waiting.
     vi.useFakeTimers();
     const client = createClient(() => new Promise(() => undefined));
-    const pool = { connect: vi.fn(async () => client) };
+    const pool = { connect: vi.fn<() => Promise<ClientStub>>(async () => client) };
     const probe = await createProbe(pool);
 
     // Act
@@ -143,7 +145,7 @@ describe('DatabaseHealthProbe', () => {
     // Arrange — the pool is exhausted and the queued acquisition never
     // resolves on its own.
     vi.useFakeTimers();
-    const pool = { connect: vi.fn(() => new Promise(() => undefined)) };
+    const pool = { connect: vi.fn<() => Promise<ClientStub>>(() => new Promise(() => undefined)) };
     const probe = await createProbe(pool);
 
     // Act
@@ -168,7 +170,7 @@ describe('DatabaseHealthProbe', () => {
     const client = createClient();
     let releaseAcquisition!: () => void;
     const pool = {
-      connect: vi.fn(
+      connect: vi.fn<() => Promise<ClientStub>>(
         () =>
           new Promise((resolve) => {
             releaseAcquisition = () => resolve(client);
@@ -205,7 +207,7 @@ describe('DatabaseHealthProbe', () => {
           releaseQuery = resolve;
         }),
     );
-    const pool = { connect: vi.fn(async () => client) };
+    const pool = { connect: vi.fn<() => Promise<ClientStub>>(async () => client) };
     const probe = await createProbe(pool);
 
     // Act — four concurrent probes (e.g. a request burst on liveness and
@@ -227,7 +229,7 @@ describe('DatabaseHealthProbe', () => {
     // Arrange
     vi.useFakeTimers();
     const client = createClient();
-    const pool = { connect: vi.fn(async () => client) };
+    const pool = { connect: vi.fn<() => Promise<ClientStub>>(async () => client) };
     const probe = await createProbe(pool);
 
     // Act & Assert — a fresh probe populates the cache; every call inside the
@@ -254,9 +256,9 @@ describe('DatabaseHealthProbe', () => {
         .fn<() => Promise<unknown>>()
         .mockRejectedValueOnce(new Error('boom'))
         .mockResolvedValue({ rows: [] }),
-      release: vi.fn(),
+      release: vi.fn<() => void>(),
     };
-    const pool = { connect: vi.fn(async () => client) };
+    const pool = { connect: vi.fn<() => Promise<ClientStub>>(async () => client) };
     const probe = await createProbe(pool);
 
     // Act & Assert

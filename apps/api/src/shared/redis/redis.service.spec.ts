@@ -32,7 +32,7 @@ function createClient(): Redis {
 
 function createConfigServiceDouble(shutdownTimeoutMs = 2000) {
   return {
-    getOrThrow: vi.fn(() => ({ shutdownTimeoutMs })),
+    getOrThrow: vi.fn<() => { shutdownTimeoutMs: number }>(() => ({ shutdownTimeoutMs })),
   };
 }
 

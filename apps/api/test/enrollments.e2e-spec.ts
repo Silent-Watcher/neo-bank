@@ -196,8 +196,8 @@ describe('EnrollmentsController (e2e)', () => {
     // rate limiter does not interfere (TRUST_PROXY=true in test env).
     const { app, close } = await createBaseApp();
     overrideRedisService(app, {
-      issueOtp: vi.fn().mockResolvedValue('issued'),
-      checkOtpRateLimit: vi.fn().mockResolvedValue(true),
+      issueOtp: vi.fn<() => Promise<string>>().mockResolvedValue('issued'),
+      checkOtpRateLimit: vi.fn<() => Promise<boolean>>().mockResolvedValue(true),
     });
     const invalidPhoneNumbers = ['02112345678', '0912 345 678', '0912345678', ''];
 
@@ -221,8 +221,8 @@ describe('EnrollmentsController (e2e)', () => {
     // Arrange
     const { app, close } = await createBaseApp();
     overrideRedisService(app, {
-      issueOtp: vi.fn().mockRejectedValue(new Error('connection lost')),
-      checkOtpRateLimit: vi.fn().mockResolvedValue(true),
+      issueOtp: vi.fn<() => Promise<string>>().mockRejectedValue(new Error('connection lost')),
+      checkOtpRateLimit: vi.fn<() => Promise<boolean>>().mockResolvedValue(true),
     });
 
     // Act
@@ -240,7 +240,9 @@ describe('EnrollmentsController (e2e)', () => {
 
   it('serves a generic Problem Details response when the hourly OTP rate limit is exceeded', async () => {
     // Arrange
-    const issueOtp = vi.fn().mockResolvedValue('issued' as 'issued' | 'exists' | 'locked');
+    const issueOtp = vi
+      .fn<() => Promise<'issued' | 'exists' | 'locked'>>()
+      .mockResolvedValue('issued' as 'issued' | 'exists' | 'locked');
     const checkOtpRateLimit = vi
       .fn<(rateLimitKey: string, maxSends: number, windowMinutes: number) => Promise<boolean>>()
       .mockResolvedValue(false);
@@ -265,7 +267,7 @@ describe('EnrollmentsController (e2e)', () => {
   it('serves the identical generic rate-limit response when a verification lockout is active (indistinguishable from the hourly quota)', async () => {
     // Arrange — the lockout result maps to the same client-facing error as the
     // hourly quota, so attackers cannot distinguish lockout from quota.
-    const issueOtp = vi.fn().mockResolvedValue('locked' as const);
+    const issueOtp = vi.fn<() => Promise<'locked'>>().mockResolvedValue('locked' as const);
     const checkOtpRateLimit = vi
       .fn<(rateLimitKey: string, maxSends: number, windowMinutes: number) => Promise<boolean>>()
       .mockResolvedValue(true);
@@ -291,8 +293,10 @@ describe('EnrollmentsController (e2e)', () => {
     // Arrange
     const { app, close } = await createBaseApp();
     overrideRedisService(app, {
-      issueOtp: vi.fn().mockResolvedValue('issued'),
-      checkOtpRateLimit: vi.fn().mockRejectedValue(new Error('connection lost')),
+      issueOtp: vi.fn<() => Promise<string>>().mockResolvedValue('issued'),
+      checkOtpRateLimit: vi
+        .fn<() => Promise<boolean>>()
+        .mockRejectedValue(new Error('connection lost')),
     });
 
     // Act
@@ -319,8 +323,8 @@ describe('EnrollmentsController (e2e)', () => {
       return createBaseApp({ emOverride }).then(({ app, close }) => {
         const resolveOtpVerification =
           resolveResult instanceof Error
-            ? vi.fn().mockRejectedValue(resolveResult)
-            : vi.fn().mockResolvedValue(resolveResult);
+            ? vi.fn<() => Promise<boolean>>().mockRejectedValue(resolveResult)
+            : vi.fn<() => Promise<boolean>>().mockResolvedValue(resolveResult);
         // The default stored value is a challenge (ID + digest) for the
         // correct OTP below, so the Node-side timing-safe comparison matches.
         const get = vi
@@ -333,20 +337,40 @@ describe('EnrollmentsController (e2e)', () => {
                 )
               : storedValue,
           );
-        overrideRedisService(app, { get, resolveOtpVerification });
+        const issueEnrollmentToken = vi
+          .fn<
+            (
+              tokenKey: string,
+              sessionIndexKey: string,
+              tokenDigest: string,
+              enrollmentId: string,
+              scopes: string,
+              issuedAt: string,
+              expiresAt: string,
+              ttlSeconds: number,
+              maxActiveTokens: number,
+            ) => Promise<'issued' | 'capacity_exceeded' | 'redis_error'>
+          >()
+          .mockResolvedValue('issued');
+        overrideRedisService(app, { get, resolveOtpVerification, issueEnrollmentToken });
         return { app, close, resolveOtpVerification };
       });
     }
 
     it('verifies a correct OTP and returns both phoneNumber and publicId', async () => {
       // Arrange — EM override forces the new-create branch (no row in DB).
-      const mockEnrollment = { publicId: randomUUID() };
+      const mockEnrollment = {
+        publicId: randomUUID(),
+        id: '1',
+        status: 'INITIAL',
+        expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+      };
       const emOverride = {
-        getRepository: vi.fn(),
-        findOne: vi.fn().mockResolvedValue(null),
-        create: vi.fn().mockReturnValue(mockEnrollment),
-        flush: vi.fn().mockResolvedValue(undefined),
-        refresh: vi.fn().mockResolvedValue(undefined),
+        getRepository: vi.fn<() => unknown>(),
+        findOne: vi.fn<() => Promise<unknown>>().mockResolvedValue(null),
+        create: vi.fn<() => unknown>().mockReturnValue(mockEnrollment),
+        flush: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
+        refresh: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
       };
       const { app, close, resolveOtpVerification } = await createAppWithVerifyMock(
         true,
@@ -385,13 +409,18 @@ describe('EnrollmentsController (e2e)', () => {
       // Arrange — stored challenge is computed for the normalized number and
       // the submitted OTP, so the phone normalization is exercised end to end.
       // EM override forces the new-create branch (no row in DB).
-      const mockEnrollment = { publicId: randomUUID() };
+      const mockEnrollment = {
+        publicId: randomUUID(),
+        id: '1',
+        status: 'INITIAL',
+        expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+      };
       const emOverride = {
-        getRepository: vi.fn(),
-        findOne: vi.fn().mockResolvedValue(null),
-        create: vi.fn().mockReturnValue(mockEnrollment),
-        flush: vi.fn().mockResolvedValue(undefined),
-        refresh: vi.fn().mockResolvedValue(undefined),
+        getRepository: vi.fn<() => unknown>(),
+        findOne: vi.fn<() => Promise<unknown>>().mockResolvedValue(null),
+        create: vi.fn<() => unknown>().mockReturnValue(mockEnrollment),
+        flush: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
+        refresh: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
       };
       const { app, close, resolveOtpVerification } = await createAppWithVerifyMock(
         true,

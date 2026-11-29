@@ -2458,3 +2458,403 @@ Until then, the higher-level package API remains the correct architectural fit f
 - `argon2` (node-argon2) Documentation: https://github.com/ranisalt/node-argon2
 - OWASP Password Storage Cheat Sheet: https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html
 - ADR-043 (Adopt Argon2id for Password Hashing)
+- ADR-044 (Choose node-argon2 Instead of Node.js Native Argon2)
+
+---
+
+## ADR-045: Opaque Enrollment Access Tokens Instead of JWT
+
+- **Status:** Accepted
+- **Date:** 2026-11-26
+
+### Context
+
+The enrollment workflow requires a mechanism for users who have successfully verified their phone number via OTP to access and operate on their own enrollment. Two endpoints must be protected:
+
+- `GET /enrollments/:publicId/progress` — retrieve current enrollment progress
+- `POST /enrollments/:publicId/step/:stepName` — submit information to advance the enrollment
+
+Both endpoints expose the enrollment's public UUID v7 (`publicId`). This identifier is public and must never be treated as proof of ownership or authorization.
+
+The requirement is a narrowly scoped authorization context for **one specific Enrollment** — not a general-purpose user authentication system. We must not introduce a general authentication platform, SSO, or an Identity Provider.
+
+### Decision
+
+Use **opaque Bearer tokens** with server-side state in Redis, instead of JWT-based authentication or an external Identity Provider.
+
+### Token Design
+
+- **Generation**: 32 cryptographically secure random bytes (`node:crypto` `randomBytes(32)`), Base64URL encoded without padding. 256 bits of entropy. No predictable or user-derived material.
+- **Storage**: Only the SHA-256 digest is stored in Redis (`createHash('sha256').update(token).digest('hex')`). The raw token is never persisted.
+- **Redis Record** (hash): `enrollmentId` (internal BIGINT), `scopes` (granted permissions), `issuedAt`, `expiresAt` (absolute).
+- **Session Index**: Sorted set per enrollment (`neo-bank:enrollments:sessions:<enrollmentId>`) with token digests as members and absolute expiration timestamps as scores.
+- **No claims inside the token** — enrollment binding is purely server-side.
+
+### Why Not JWT
+
+| Factor                              | JWT                                                           | Opaque Token (Chosen)                      |
+| ----------------------------------- | ------------------------------------------------------------- | ------------------------------------------ |
+| Authorization boundary              | Requires parsing/validation on every request; claims embedded | Server-side lookup; naturally narrow scope |
+| Revocation / immediate invalidation | Requires blocklist or short expiry + refresh                  | Immediate via Redis key deletion / TTL     |
+| Session capacity enforcement        | Complex (distributed state)                                   | Atomic in Redis (single Lua script)        |
+| Token size in HTTP header           | Larger (claims + signature)                                   | Fixed small size (43 chars Base64URL)      |
+| External IdP / SSO dependency       | Often implied                                                 | None — fully self-contained                |
+| Operational complexity              | Key rotation, JWKS, algorithm agility                         | Simple Redis operations                    |
+
+JWT introduces unnecessary complexity for a single-enrollment authorization boundary:
+
+- The token does not represent a general authenticated user identity — it represents **access to one enrollment**.
+- An external IdP/SSO would require infrastructure, configuration, and maintenance that far exceeds the current requirement.
+- Server-side state in Redis gives us immediate validity control through Redis expiration, which aligns with the enrollment's own 24-hour expiration boundary.
+
+### Token Expiration
+
+- Maximum lifetime: **24 hours** (absolute, no sliding, no refresh).
+- Effective expiration: `min(issuedAt + 24h, enrollment.expiresAt)`.
+- A token must never outlive its enrollment.
+- Redis TTL is set to the calculated absolute expiration (floored to seconds).
+- The stored `expiresAt` is checked during authentication as defense in depth.
+- If the enrollment has no remaining validity period, no token is issued.
+
+### Security Implications
+
+- **Redis dependency**: Every authenticated request requires a Redis lookup. This is an accepted operational trade-off — Redis is already a required dependency for OTP storage, rate limiting, and idempotency.
+- **Failure behavior**: Redis unavailable → fail closed (HTTP 503). No token is ever accepted without Redis confirmation.
+- **Token leakage**: Raw tokens are never logged. Only digests appear in Redis keys/logs.
+- **Cross-enrollment access**: Prevented by binding token to internal `enrollmentId` and validating `publicId` ownership in the service layer.
+
+### Alternatives Considered
+
+#### JWT with Short Expiry + Refresh Tokens
+
+Rejected: Introduces refresh-token infrastructure, token rotation, and an IdP-like architecture for a single-enrollment scope. The enrollment itself expires in 24h, making long-lived access unnecessary.
+
+#### External Identity Provider (Keycloak, Auth0, etc.)
+
+Rejected: Massive over-engineering. The enrollment flow is a temporary onboarding credential, not a persistent user identity. No SSO, federation, or social login is required.
+
+#### Signed Token (JWS) Without Server-Side State
+
+Rejected: Cannot enforce the five-session limit atomically. Revocation requires a blocklist (defeating statelessness) or accepting stale tokens until expiry.
+
+### Consequences
+
+**Positive:**
+
+- Simple, auditable implementation using existing Redis infrastructure.
+- Atomic session capacity enforcement via Redis Lua script.
+- Immediate expiration control aligned with enrollment lifecycle.
+- No cryptographic key management (no JWKS, no rotation).
+- Clear separation from future general user authentication.
+
+**Negative:**
+
+- Every authenticated request hits Redis (mitigated: Redis is already on the critical path for OTP/rate-limit/idempotency).
+- No offline validation (not needed — enrollment is an online workflow).
+
+### Implementation Notes
+
+- Token generation: `src/modules/enrollments/enrollments.token.ts`
+- Redis keys: `src/modules/enrollments/enrollments.token.keys.ts`
+- Lua scripts for atomic issue/validate: `src/shared/redis/redis.service.ts`
+- Integration point: `EnrollmentsService.verifyChallenge` issues token after successful OTP verification and `ensureEnrollment`.
+- Guard: `EnrollmentAuthGuard` protects progress + step endpoints.
+- Scope metadata: `@RequireEnrollmentScope(['enrollment:progress'])` / `['enrollment:advance']`.
+
+### References
+
+- Root AGENTS.md: "Neo Bank Business Domain" — enrollment is not an authenticated banking identity.
+- DEFERRED.md _064 #1 — BOLA exposure on step endpoints (this ADR resolves it).
+- ADR-018/019 — HMAC-SHA-256 for OTP digests (same pattern for token digest).
+- ADR-037 — Bounded Redis commands, atomic Lua scripts.
+
+---
+
+## ADR-046: No Logout Endpoint for the Initial Enrollment Flow
+
+- **Status:** Accepted
+- **Date:** 2026-11-26
+
+### Context
+
+The enrollment flow issues opaque access tokens after OTP verification. The specification explicitly requires documenting the decision **not to implement Logout** from the multi-step enrollment form in the current scope.
+
+### Decision
+
+**No logout endpoint, no manual session revocation, no refresh-token flow** will be implemented in the initial enrollment flow. Token validity ends exclusively through:
+
+1. Absolute Redis TTL (24-hour maximum, bounded by enrollment expiration).
+2. Enrollment expiration (enrollment `expiresAt`).
+3. Enrollment status transitions to `EXPIRED`, `REJECTED`, or `APPROVED` (terminal states).
+
+### Rationale
+
+The enrollment is a **short-lived onboarding credential** (maximum 24 hours), not a persistent user session. The user completes a multi-step form once; there is no "signed-in" state that persists across days or requires explicit termination.
+
+Automatic expiration is sufficient because:
+
+- The enrollment itself expires in 24 hours from creation (fixed, never extended by user activity).
+- The token's maximum lifetime is 24 hours, capped by the enrollment's `expiresAt`.
+- A user who abandons the form simply lets it expire.
+- A user who completes the form transitions the enrollment to `PENDING_REVIEW` — the token's `enrollment:advance` scope becomes irrelevant as no further steps are submittable.
+
+### Consequences of No User-Controlled Termination
+
+| Scenario                             | Behavior                                                                                       |
+| ------------------------------------ | ---------------------------------------------------------------------------------------------- |
+| User closes browser / clears storage | Token remains valid in Redis until natural expiration.                                         |
+| User switches devices                | New device must re-verify OTP to obtain a new token (subject to 5-session limit).              |
+| Token compromised (XSS, log leakage) | Attacker can access enrollment until token/enrollment expires (max 24h). No manual revocation. |
+| User wants to "log out"              | Not possible; wait for expiration or complete the enrollment.                                  |
+
+### Future Possibilities (Deferred)
+
+When general user authentication lands, the following may be considered:
+
+1. **Logout from current device** — delete the current token from Redis.
+2. **Logout from all devices** — delete all tokens for the enrollment (or user).
+3. **Per-device session management** — list active sessions, revoke individually.
+
+These are explicitly **not** part of the current scope. The absence of Logout is **intentional**, not an implementation omission.
+
+### Alternatives Considered
+
+#### Implement Logout Endpoint Now
+
+Rejected: Adds API surface, token revocation logic, and client-side token management for a flow that lasts at most 24 hours. The security benefit (revoking a compromised token) is marginal given the short lifetime.
+
+#### Short-Lived Access Tokens + Refresh Tokens
+
+Rejected: Introduces refresh-token storage, rotation, and revocation — equivalent complexity to Logout with no benefit for a 24-hour workflow.
+
+### Consequences
+
+**Positive:**
+
+- Simpler implementation: no revocation API, no token blacklist, no client-side logout flow.
+- No refresh-token infrastructure.
+- Aligned with enrollment's fixed 24-hour lifetime.
+
+**Negative:**
+
+- Compromised tokens remain usable until natural expiration (max 24h).
+- Users cannot explicitly end their session.
+- Five-session limit may block legitimate users if tokens accumulate (mitigated: tokens expire in 24h; user can wait).
+
+### References
+
+- ADR-045 — Opaque token design (24h max lifetime, enrollment-bound expiration).
+- ADR-047 — Five-session limit (tokens accumulate without logout).
+- DEFERRED.md — Future logout/revocation entries.
+
+---
+
+## ADR-047: Multiple Active Enrollment Tokens With a Five-Session Limit
+
+- **Status:** Accepted
+- **Date:** 2026-11-26
+
+### Context
+
+A user may verify their OTP from multiple devices or browsers (e.g., start on mobile, continue on desktop). The enrollment flow must support this while preventing unbounded token accumulation.
+
+### Decision
+
+- **Multiple simultaneous tokens are allowed** for the same enrollment.
+- Each token is an independent credential (different device/browser = different token).
+- **Maximum 5 active tokens per enrollment** (`MAX_ACTIVE_ENROLLMENT_TOKENS = 5`).
+- A sixth issuance attempt **must be rejected** with a clear error.
+- **Policy: `REJECT_NEW`** — existing active tokens are **never** automatically revoked or evicted to make room.
+- Expired token records **must not count** toward the active-session limit.
+- The limit **must be enforced atomically in Redis**.
+- The user may have to wait for an existing token to expire before obtaining another one (since Logout is not implemented — ADR-046).
+
+### Atomic Enforcement in Redis
+
+A single Lua script atomically:
+
+1. Removes expired entries from the enrollment's session sorted set (score < now).
+2. Counts currently active tokens (ZCARD).
+3. If count >= 5 → returns `REJECT_CAPACITY`.
+4. Persists the new token record with its TTL.
+5. Adds the token digest to the session sorted set (score = absolute expiration epoch ms).
+6. Maintains bounded index lifecycle (expired entries cleaned on each issuance).
+
+This prevents TOCTOU races where separate COUNT + INSERT operations could allow more than 5 concurrent tokens.
+
+### Capacity Error
+
+When the limit is reached after OTP consumption:
+
+- Return a dedicated **capacity error** (HTTP 409 Conflict, `ErrorCode.EnrollmentSessionLimitExceeded`).
+- Do **not** return a token.
+- Do **not** disguise as OTP verification failure.
+- Do **not** create an additional session.
+- Do **not** automatically invalidate other sessions.
+- Document that the successful OTP has already been consumed. A new OTP does not bypass the five-session limit while all five sessions remain valid.
+
+### Operational Trade-offs
+
+| Benefit                               | Cost                                                                         |
+| ------------------------------------- | ---------------------------------------------------------------------------- |
+| Multi-device continuation supported   | User may hit limit if they verify from 5+ devices without completing         |
+| No automatic revocation (predictable) | Legitimate user blocked until token expires (max 24h)                        |
+| Simple atomic enforcement             | Must handle capacity error in client UX                                      |
+| No logout needed to free slots        | Response loss after OTP verification can "leak" a slot (accepted limitation) |
+
+### Response-Loss Scenario (Accepted Limitation)
+
+The OTP consumption, enrollment creation, and token issuance are not a single distributed transaction:
+
+1. OTP is consumed.
+2. Enrollment is created/retrieved.
+3. Token is stored in Redis.
+4. HTTP connection fails before client receives response.
+
+The token remains active in Redis even though its raw value never reached the client. This can occupy a session slot until natural expiration. Because Verify is not idempotent and Logout is not implemented, repeated response-loss scenarios can consume available slots.
+
+**This is an accepted limitation** of the initial design. Do not introduce token replay storage, refresh mechanisms, automatic session replacement, or additional endpoints to silently solve this. Record in `DEFERRED.md` for future recovery/reconciliation design.
+
+### Alternatives Considered
+
+#### Single Active Token (Revoke on New Issuance)
+
+Rejected: Breaks legitimate multi-device use. User starting on mobile and continuing on desktop would lose mobile session.
+
+#### Unlimited Tokens
+
+Rejected: Unbounded Redis growth; no protection against token accumulation from response-loss scenarios or malicious verification loops.
+
+#### Evict Oldest on Limit (LRU)
+
+Rejected: Unpredictable UX — user's active session could be silently terminated. `REJECT_NEW` is explicit and predictable.
+
+### References
+
+- ADR-045 — Token design and Redis storage.
+- ADR-046 — No logout (tokens only expire naturally).
+- ADR-037 — Atomic Lua scripts in Redis.
+- DEFERRED.md — Cross-store atomicity (Redis + PostgreSQL) and response-loss recovery.
+
+---
+
+## ADR-048: Enrollment Access Context Using AsyncLocalStorage / CLS
+
+- **Status:** Accepted
+- **Date:** 2026-11-26
+
+### Context
+
+The Enrollment Authentication Guard validates an opaque token and establishes the authorized enrollment. This enrollment information (internal ID, public ID, granted scopes) must be available to controllers and application services without passing it through every method signature.
+
+The project already uses `nestjs-cls` for the Actor Context (audit attribution) via `ClsModule.forRoot` with global middleware (ADR-031).
+
+### Decision
+
+**Reuse the existing `nestjs-cls` infrastructure** for a dedicated **Enrollment Access Context**, separate from the Actor Context.
+
+### Context Design
+
+```typescript
+interface EnrollmentAccessContext {
+  readonly enrollmentId: string; // internal BIGINT id (string)
+  readonly publicId: string; // uuidv7
+  readonly scopes: readonly EnrollmentScope[];
+}
+```
+
+- **CLS Key**: `Symbol('enrollmentAccess')` — separate from `ACTOR_ID = Symbol('actorId')`.
+- **Population**: `EnrollmentAuthGuard` sets the context **after successful token validation**.
+- **Consumption**: Typed helper `getEnrollmentAccess()` reads from CLS; services fail closed if context is missing.
+- **Immutability**: Context is set once per request; never mutated after guard.
+
+### Why Reuse nestjs-cls
+
+- **Already integrated**: `ClsModule.forRoot` global, `ClsMiddleware` mounted for every route.
+- **Request isolation**: `ClsService.runWith` creates a fresh shadowing context per request; concurrent requests cannot access each other's context.
+- **DI integration**: `ClsService` injectable anywhere; non-DI bridge via `ClsServiceManager.getClsService()`.
+- **Platform-agnostic**: Works with NodeAdapter (ADR-032) through Nest middleware pipeline.
+- **No new dependencies**: Avoids introducing a second AsyncLocalStorage instance or CLS library.
+
+### Why Separate from Actor Context
+
+| Aspect        | Actor Context                                | Enrollment Access Context                                         |
+| ------------- | -------------------------------------------- | ----------------------------------------------------------------- |
+| **Purpose**   | Audit attribution (who performed the action) | Authorization boundary (which enrollment the request operates on) |
+| **Content**   | `actorId: string \| null` (BIGINT as string) | `enrollmentId`, `publicId`, `scopes`                              |
+| **Source**    | Authentication guard (verified principal)    | Enrollment token validation (enrollment-bound credential)         |
+| **Lifecycle** | Entire request (including unauthenticated)   | Only after successful token validation                            |
+| **Consumers** | BaseEntity audit callbacks (ORM)             | Enrollment services, controllers                                  |
+
+**The Actor Context must retain its current meaning.** `actorId` is for audit trails — it represents the acting principal (user or system). The enrollment ID is **not** an actor and must never replace `actorId`.
+
+### Guard Population Flow
+
+1. `ClsMiddleware` opens request context (runs before guards).
+2. `EnrollmentAuthGuard` validates token.
+3. On success: `cls.set(ENROLLMENT_ACCESS_KEY, { enrollmentId, publicId, scopes })`.
+4. Controllers/services consume via `getEnrollmentAccess()`.
+
+### Service Consumption Pattern
+
+```typescript
+async submitStep(publicId: string, step: EnrollmentStep, ...) {
+  const access = getEnrollmentAccessOrFail(); // throws if missing
+  if (publicId !== access.publicId) throw FORBIDDEN;
+
+  // Use internal enrollmentId for pessimistic lock (bypasses publicId lookup)
+  const enrollment = await this.em.findOneOrFail(Enrollment, { id: access.enrollmentId }, { lockMode: LockMode.PESSIMISTIC_WRITE });
+  ...
+}
+```
+
+### Strict Rules
+
+1. **Raw token never stored in context** — only digest used for Redis lookup; context holds enrollment identifiers and scopes.
+2. **Phone number, OTP, password never in either context**.
+3. **Full Enrollment entity never in context** — only identifiers.
+4. **Missing context fails closed** — `getEnrollmentAccessOrFail()` throws; no silent fallback to client-controlled identity.
+5. **Background jobs must not assume HTTP context** — receive inputs explicitly.
+6. **Actor ID never replaced by Enrollment ID** — this is explicitly prohibited.
+
+### Lifecycle and Isolation
+
+- Request starts → `ClsMiddleware` opens store → Actor Context initialized (system/default).
+- Guard runs → on success, Enrollment Access Context populated.
+- Controller → services → all read same CLS store (isolated per request).
+- Request ends → `ClsMiddleware` closes store.
+
+### Alternatives Considered
+
+#### Pass Enrollment ID Through Every Method Signature
+
+Rejected: Pervasive parameter threading through controllers, services, repositories. Error-prone (caller could pass wrong ID). CLS is the established pattern for request-scoped context in this project.
+
+#### Request-Scoped Provider (`@Injectable({ scope: Scope.REQUEST })`)
+
+Rejected: Unnecessary provider overhead; CLS already provides the required lifecycle with less ceremony. NestJS request-scoped providers have known performance and debugging drawbacks.
+
+#### New AsyncLocalStorage Instance
+
+Rejected: Duplicate infrastructure. `nestjs-cls` already manages the ALS instance, middleware mounting, and DI integration. Adding a second ALS adds complexity without benefit.
+
+### Consequences
+
+**Positive:**
+
+- Clean separation of concerns: audit (Actor) vs authorization (Enrollment).
+- No parameter threading; services read verified context directly.
+- Leverages existing, tested CLS infrastructure.
+- Request isolation guaranteed by `nestjs-cls`.
+
+**Negative:**
+
+- Implicit dependency on CLS (mitigated: typed helpers, fail-closed on missing context).
+- Background jobs cannot use it (by design — they receive explicit inputs).
+
+### References
+
+- ADR-031 — Use nestjs-cls for the Application Actor Context.
+- ADR-045 — Token validation establishes enrollment binding.
+- ADR-029 — Actor Context for audit attribution (must not be overwritten).
+- `src/shared/actor-context/actor-context.ts` — existing CLS pattern to follow.

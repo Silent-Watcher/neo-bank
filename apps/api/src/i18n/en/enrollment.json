@@ -3,5 +3,9 @@
   "stepNotAllowed": "This step cannot be submitted in the current enrollment state.",
   "stepSubmitted": "Step submitted successfully.",
   "enrollmentNotFound": "Enrollment not found.",
-  "usernameTaken": "This username is already taken."
+  "usernameTaken": "This username is already taken.",
+  "sessionLimitExceeded": "Maximum active sessions for this enrollment reached. Wait for an existing session to expire or complete the enrollment.",
+  "tokenExpired": "The enrollment access token has expired. Verify OTP again to obtain a new token.",
+  "tokenInvalid": "The enrollment access token is invalid or unknown.",
+  "scopeInsufficient": "The enrollment access token does not have the required scope for this operation."
 }

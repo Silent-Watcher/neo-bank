@@ -7,15 +7,16 @@ import { ZodValidationPipe } from './zod-validation.pipe.js';
 // Extracts the validation message array the global filter joins into the
 // Problem Details `detail` member.
 function validationMessages(pipe: ZodValidationPipe<unknown>, value: unknown): string[] {
+  let response: unknown;
   try {
     pipe.transform(value);
+    throw new Error('Expected the pipe to throw.');
   } catch (error) {
-    expect(error).toBeInstanceOf(BadRequestException);
-    const response = (error as BadRequestException).getResponse();
-    expect(response).toBeTypeOf('object');
-    return (response as { message: string[] }).message;
+    const badRequestError = error as BadRequestException;
+    response = badRequestError.getResponse();
   }
-  throw new Error('Expected the pipe to throw.');
+  expect(response).toBeTypeOf('object');
+  return (response as { message: string[] }).message;
 }
 
 describe('ZodValidationPipe', () => {

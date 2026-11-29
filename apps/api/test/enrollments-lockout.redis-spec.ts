@@ -105,7 +105,11 @@ beforeAll(async () => {
         { provide: REDIS_CLIENT, useValue: client },
         {
           provide: require('@nestjs/config').ConfigService,
-          useValue: { getOrThrow: vi.fn(() => ({ shutdownTimeoutMs: 2000 })) },
+          useValue: {
+            getOrThrow: vi.fn<() => { shutdownTimeoutMs: number }>(() => ({
+              shutdownTimeoutMs: 2000,
+            })),
+          },
         },
       ],
     })
@@ -502,7 +506,11 @@ describe('RedisService.issueOtp + resolveOtpVerification lockout behavior (real 
           { provide: REDIS_CLIENT, useValue: closedClient },
           {
             provide: require('@nestjs/config').ConfigService,
-            useValue: { getOrThrow: vi.fn(() => ({ shutdownTimeoutMs: 2000 })) },
+            useValue: {
+              getOrThrow: vi.fn<() => { shutdownTimeoutMs: number }>(() => ({
+                shutdownTimeoutMs: 2000,
+              })),
+            },
           },
         ],
       })
@@ -517,7 +525,7 @@ describe('RedisService.issueOtp + resolveOtpVerification lockout behavior (real 
         composeOtpChallengeValue(randomUUID(), computeOtpDigest(phoneNumber, '123456', SECRET)),
         CHALLENGE_OTP_TTL_SECONDS,
       ),
-    ).rejects.toThrow();
+    ).rejects.toThrow("Stream isn't writeable");
 
     await expect(
       errorService.resolveOtpVerification(
@@ -529,7 +537,7 @@ describe('RedisService.issueOtp + resolveOtpVerification lockout behavior (real 
         MAX_VERIFY_ATTEMPTS,
         LOCKOUT_TTL_SECONDS,
       ),
-    ).rejects.toThrow();
+    ).rejects.toThrow("Stream isn't writeable");
 
     closedClient.disconnect();
   });

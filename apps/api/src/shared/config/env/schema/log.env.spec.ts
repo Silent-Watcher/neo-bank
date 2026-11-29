@@ -21,11 +21,19 @@ describe('logEnvSchema', () => {
   it('rejects unknown levels with a message listing the accepted values', () => {
     const result = logEnvSchema.safeParse({ LOG_LEVEL: 'verbose' });
 
-    expect(result.success).toBe(false);
-    if (!result.success) {
-      expect(zodMessage(result.error)).toContain('LOG_LEVEL must be one of:');
-      expect(zodMessage(result.error)).toContain('trace');
-    }
+    expect(result).toEqual(
+      expect.objectContaining({
+        success: false,
+        error: expect.objectContaining({
+          issues: expect.arrayContaining([
+            expect.objectContaining({
+              message: expect.stringContaining('LOG_LEVEL must be one of:'),
+            }),
+            expect.objectContaining({ message: expect.stringContaining('trace') }),
+          ]),
+        }),
+      }),
+    );
   });
 
   it('rejects uppercase values, which are not part of the level set', () => {
@@ -52,13 +60,17 @@ describe('logEnvSchema', () => {
   it('rejects values other than the exact strings "true" and "false"', () => {
     const result = logEnvSchema.safeParse({ LOG_PRETTY: '1' });
 
-    expect(result.success).toBe(false);
-    if (!result.success) {
-      expect(zodMessage(result.error)).toContain('LOG_PRETTY must be exactly "true" or "false".');
-    }
+    expect(result).toEqual(
+      expect.objectContaining({
+        success: false,
+        error: expect.objectContaining({
+          issues: expect.arrayContaining([
+            expect.objectContaining({
+              message: expect.stringContaining('LOG_PRETTY must be exactly "true" or "false".'),
+            }),
+          ]),
+        }),
+      }),
+    );
   });
 });
-
-function zodMessage(error: { issues: { message: string }[] }): string {
-  return error.issues.map((issue) => issue.message).join('\n');
-}

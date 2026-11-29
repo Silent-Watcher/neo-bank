@@ -9,15 +9,17 @@ describe('rateLimitEnvSchema', () => {
       const result = rateLimitEnvSchema.safeParse({});
 
       // Assert
-      expect(result.success).toBe(true);
-      if (result.success) {
-        expect(result.data).toEqual({
-          RATE_LIMIT_SHORT_LIMIT: 10,
-          RATE_LIMIT_SHORT_TTL_SECONDS: 1,
-          RATE_LIMIT_LONG_LIMIT: 100,
-          RATE_LIMIT_LONG_TTL_MINUTES: 1,
-        });
-      }
+      expect(result).toEqual(
+        expect.objectContaining({
+          success: true,
+          data: {
+            RATE_LIMIT_SHORT_LIMIT: 10,
+            RATE_LIMIT_SHORT_TTL_SECONDS: 1,
+            RATE_LIMIT_LONG_LIMIT: 100,
+            RATE_LIMIT_LONG_TTL_MINUTES: 1,
+          },
+        }),
+      );
     });
   });
 
@@ -35,15 +37,17 @@ describe('rateLimitEnvSchema', () => {
       const result = rateLimitEnvSchema.safeParse(input);
 
       // Assert
-      expect(result.success).toBe(true);
-      if (result.success) {
-        expect(result.data).toEqual({
-          RATE_LIMIT_SHORT_LIMIT: 5,
-          RATE_LIMIT_SHORT_TTL_SECONDS: 2,
-          RATE_LIMIT_LONG_LIMIT: 50,
-          RATE_LIMIT_LONG_TTL_MINUTES: 3,
-        });
-      }
+      expect(result).toEqual(
+        expect.objectContaining({
+          success: true,
+          data: {
+            RATE_LIMIT_SHORT_LIMIT: 5,
+            RATE_LIMIT_SHORT_TTL_SECONDS: 2,
+            RATE_LIMIT_LONG_LIMIT: 50,
+            RATE_LIMIT_LONG_TTL_MINUTES: 3,
+          },
+        }),
+      );
     });
 
     it('accepts the maximum safe integer', () => {
