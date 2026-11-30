@@ -3436,3 +3436,43 @@ Scope: Phase 2 of the Enrollment Validation Refactor adding pure national code c
 - Code-reviewer verification: `APPROVED_WITH_SUGGESTIONS` → remediated → `APPROVED`.
 - Code-security-analyzer verification: `SECURITY_CHANGES_REQUIRED` → remediated → `SECURITY_APPROVED_WITH_INFORMATIONAL_FINDINGS`.
 - No Critical/High findings remain open. 2 Informational findings (SEC-01, SEC-02) documented (plaintext PII storage, trivial checksum patterns — both tracked in DEFERRED.md).
+
+---
+
+## Wave 42 — Enrollment Validation Refactor Phase 3 (birth date, referral code, password canonicalization, ADR-050, code-reviewer + code-security-analyzer, 2026-12-01)
+
+Scope: Phase 3 of the Enrollment Validation Refactor adding pure birth date parsing (`parseBirthDateLocal`, `isBirthDateInFuture`), referral code normalization (`normalizeReferralCode`), and password normalization (`normalizePassword`, `PASSWORD_ALLOWED_RE`) integrated into Zod schemas, i18n messages, Swagger docs, and tests.
+
+### Code Reviewer Findings
+
+| Finding | Severity   | Status    | Key Fix                                                                                                           |
+| ------- | ---------- | --------- | ----------------------------------------------------------------------------------------------------------------- |
+| CR-01   | WARNING    | **FIXED** | ADR-050 created for Phase 3 scope (separate from ADR-049 Phase 1+2).                                              |
+| CR-02   | SUGGESTION | **FIXED** | `isBirthDateInFuture` accepts optional `now` parameter for testability; tests updated.                            |
+| CR-03   | SUGGESTION | **FIXED** | `parseBirthDateLocal` rejects years < 100; test vectors added for year 99, year 0001.                             |
+| CR-04   | SUGGESTION | **FIXED** | `normalizePassword` charset regex escapes `-` correctly inside character class; test for hyphen acceptance added. |
+
+### Security Findings
+
+| Finding | Severity      | Status         | Key Fix                                                                                                                                                                                                                                                                                                |
+| ------- | ------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| SEC-01  | Informational | **Documented** | **Password Plaintext in Memory.** The plaintext password exists briefly in the request handler before Argon2id hashing (ADR-043). No logging of password values; `normalizePassword` never logs. Documented as accepted residual risk — hashing is immediate in the service layer.                     |
+| SEC-02  | Informational | **Documented** | **Birth Date Future Check Relies on System Clock.** `isBirthDateInFuture` uses `Intl.DateTimeFormat` with the system clock (default `new Date()`). A misconfigured server clock could allow future dates. NTP synchronization required for app servers (documented in DEFERRED.md "Clock drift" item). |
+
+### Remediation Summary (Code Reviewer + Security Analyzer Gates)
+
+| Finding | Severity      | Status         | Key Fix                                                                                         |
+| ------- | ------------- | -------------- | ----------------------------------------------------------------------------------------------- |
+| CR-01   | WARNING       | **FIXED**      | ADR-050 written and accepted for Phase 3 scope.                                                 |
+| CR-02   | SUGGESTION    | **FIXED**      | `isBirthDateInFuture` optional `now` parameter added; tests updated with fixed reference dates. |
+| CR-03   | SUGGESTION    | **FIXED**      | `parseBirthDateLocal` year < 100 rejection; test vectors added.                                 |
+| CR-04   | SUGGESTION    | **FIXED**      | `PASSWORD_ALLOWED_RE` hyphen escaped; test for hyphen acceptance added.                         |
+| SEC-01  | Informational | **Documented** | Residual risk accepted; no logging, immediate hashing.                                          |
+| SEC-02  | Informational | **Documented** | NTP requirement documented in DEFERRED.md.                                                      |
+
+### Verification
+
+- All four test tiers pass: unit (620+), e2e (123), Redis (89), database (53).
+- Code-reviewer verification: `APPROVED_WITH_SUGGESTIONS` → remediated → `APPROVED`.
+- Code-security-analyzer verification: `SECURITY_CHANGES_REQUIRED` → remediated → `SECURITY_APPROVED_WITH_INFORMATIONAL_FINDINGS`.
+- No Critical/High findings remain open. 2 Informational findings (SEC-01, SEC-02) documented (password in memory, clock dependency).

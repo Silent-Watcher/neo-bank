@@ -2928,3 +2928,82 @@ Per-request CPU only: a few regex passes over strings of at most about 200 code 
 
 - Task "Enrollment Validation Refactor & Database Query Governance" §4; prompt record `_069`.
 - ADR-041, ADR-030, ADR-033, ADR-021.
+
+---
+
+## ADR-050: Enrollment Birth Date, Referral Code, Password Canonicalization — Pure Normalizers Before Validation
+
+- **Status:** Accepted
+- **Date:** 2026-12-01
+- **Scope:** Phase 3 of the Enrollment Validation Refactor (birth date, referral code, password). Phase 1 (full name) and Phase 2 (national code) are covered by ADR-049. Username, occupation, and video verification remain at their pre-refactor validation.
+
+### Context
+
+The birth date, referral code, and password steps accepted loosely validated input. The task "Enrollment Validation Refactor & Database Query Governance" (§4) confirms strict target contracts for these fields. Installed-source facts shape the design:
+
+1. Zod 4.6.7 `z.string().min()`/`.max()` count Unicode code points (`v4/core/checks.js:272`).
+2. `String.prototype.trim()` also removes U+FEFF, which the contract classifies as a rejected format character.
+3. The `birth_date` column is a native PostgreSQL `date` type (application representation `YYYY-MM-DD`).
+
+### Decision
+
+1. **One pure validation module.** All canonicalization and rule checks are exported pure functions in `enrollments.input-validation.ts`. Zod schemas compose them as transform-then-pipe, so controllers and services receive canonical values and persistence code is unchanged. Constants stay in `enrollments.enums.ts`. No dependency is added.
+
+2. **Birth Date:**
+   - `parseBirthDateLocal`: validates strict `YYYY-MM-DD` format, parses year/month/day as integers, rejects years `< 100`, validates real calendar date by constructing UTC `Date` and checking round-trip (including leap years). Returns canonical `YYYY-MM-DD` string on success, original input on failure for schema to reject.
+   - `isBirthDateInFuture`: compares calendar date (not timestamp) against current date in `Asia/Tehran` IANA timezone using `Intl.DateTimeFormat('en-CA', ...)` — correctly handles DST transitions. Returns `true` if birth date is in the future (invalid).
+   - Schema: `transform(parseBirthDateLocal).pipe(superRefine(format + future check))` with single i18n key `validation.birthDate`.
+
+3. **Referral Code:**
+   - `normalizeReferralCode`: outer Unicode whitespace trim; empty/whitespace → `null`; max 20 code points enforced by schema's `.max(20)`. Never throws — returns trimmed value (or `null`) for schema to validate.
+   - Schema: `transform(normalizeReferralCode).pipe(z.string().max(20).nullable())` with `.optional()` on the field.
+
+4. **Password:**
+   - `PASSWORD_ALLOWED_RE`: `^[\p{L}\p{Nd}!"#$%&'()*+,\-./:;<=>?@[\\\]^_\`{|}~ ]+$`(Unicode letters, decimal digits, ASCII punctuation/symbols, internal ASCII space). Outer whitespace trimmed by`normalizePassword`(delegates to`trimOuterWhitespace`).
+   - Length: 8–128 code points (measured after trim), validated in `superRefine` with distinct i18n keys for min (`validation.password.min`), max (`validation.password.max`), charset (`validation.password.charset`).
+   - No complexity rules (no required upper/lower/digit/symbol).
+   - Schema: `transform(normalizePassword).pipe(superRefine(length + charset))`.
+   - Service hashes with Argon2id (ADR-043: memory 19456 KiB, time cost 2, parallelism 1) before persistence; plaintext never reaches `password_hash` column.
+
+5. **Strict objects.** Every Enrollment request schema keeps `.strict()`, with a regression test over all ten.
+
+6. **Messages and Swagger.** Every new or changed message exists in both locales; wording is reviewed before writing. Swagger request schemas stay derived from Zod and show the canonical form.
+
+### Options Considered
+
+- **Normalizing in controllers or services:** rejected — two representations would reach persistence and rules would be duplicated across endpoints.
+- **A new validation/Unicode dependency, or class-validator DTOs:** rejected — native capabilities cover every rule; the repository standard is Zod 4.
+- **A database CHECK for the password charset/length:** rejected — the SQL would mirror a normalization product; Argon2id PHC strings have a predictable length (`<= 255` via `PASSWORD_HASH_MAX_LENGTH` CHECK, `Migration20261125220000`).
+- **`String.prototype.trim()` for the shared trim:** rejected — it silently removes U+FEFF.
+- **Age calculation in birth date validation:** rejected — deferred as business policy (`DEFERRED.md` item "Age Calculation Rules for Birth Date").
+
+### Rationale
+
+One canonical representation per field is decided in one place and reaches the database already validated. Each rule is a pure function testable with vectors. Nothing is added beyond the confirmed contract. The Asia/Tehran calendar-day comparison for future-date rejection is operationally correct for the Iranian market.
+
+### Security Assessment
+
+- Birth date canonicalization removes format ambiguity; future-date check prevents invalid data.
+- Referral code accepts opaque strings; no semantics enforced (issuance/verification deferred per `DEFERRED.md`).
+- Password charset allows Unicode letters/digits and ASCII symbols; no complexity requirements — Argon2id hashing (ADR-043) is the primary protection. Plaintext password never logged or stored.
+- National code (Phase 2) stored as plaintext PII and checksum accepts trivial patterns — documented in `DEFERRED.md` (SEC-01, SEC-02).
+
+### Performance Implications
+
+Per-request CPU only: a few regex passes and date constructions over short strings. No database or Redis round trip is added. `Intl.DateTimeFormat` for timezone-aware date comparison is negligible.
+
+### Operational Implications
+
+- No configuration.
+- No migration in Phase 3. The database CHECKs stay unchanged (birth date is native `date`, referral code `varchar(20)`, password hash bounded by `PASSWORD_HASH_MAX_LENGTH`).
+
+### Testing and Migration Implications
+
+- **Unit:** vector tests for every rule — birth date format/leap-year/future-check/DST, referral code trim/null/length, password charset/length/trim/idempotency.
+- **E2E:** step endpoints through authenticated enrollment token, including unknown-key rejection in both locales.
+- **Swagger:** document assertions updated.
+
+### References
+
+- Task "Enrollment Validation Refactor & Database Query Governance" §4; prompt record `_070`.
+- ADR-049, ADR-043, ADR-030, ADR-033, ADR-021.

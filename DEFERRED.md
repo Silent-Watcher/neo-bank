@@ -356,18 +356,18 @@ Per the "Subagent Findings: Persistence, Derived Rules, and Test Integrity" rule
 
 ---
 
-## Mandated by Enrollment Validation Refactor (ADR-049, prompt record _069, 2026-11-30)
+## Mandated by Enrollment Validation Refactor (ADR-049/050, prompt records _069/_070, 2026-11-30/2026-12-01)
 
 ### 1. Age Calculation Rules for Birth Date (Business — Deferred)
 
-**Origin**: Task "Enrollment Validation Refactor & Database Query Governance" §4.3 — approved but deferred business constraints for `birthDate`.
+**Origin**: Task "Enrollment Validation Refactor & Database Query Governance" §4.3 — approved but deferred business constraints for `birthDate` (Phase 3, ADR-050).
 **Status**: Open — not implemented. Only strict calendar validation and future-date rejection (Asia/Tehran) are in scope now.
 **Requirement**: When age policy lands: minimum age 18, maximum age 150, inclusive boundaries, and the 29 February birthday rule in non-leap years.
 **Rationale**: Age calculation is a business rule that belongs to a later approval; the current contract only guarantees a valid, non-future Gregorian date.
 
 ### 2. Referral Code Issuance and Verification (Business — Deferred)
 
-**Origin**: Task §4.4 — the referral field is accepted as an optional opaque string (max 20) with no semantics.
+**Origin**: Task §4.4 — the referral field is accepted as an optional opaque string (max 20) with no semantics (Phase 3, ADR-050).
 **Status**: Open — not implemented.
 **Requirement**: System-issued referral codes, ownership/existence validation, and referral-program persistence.
 **Rationale**: No referral provider integration exists yet; inventing validation now would be speculative.

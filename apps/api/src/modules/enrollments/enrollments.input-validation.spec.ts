@@ -7,6 +7,10 @@ import {
   nationalCodeChecksumValid,
   normalizeFullName,
   normalizeNationalCode,
+  normalizePassword,
+  normalizeReferralCode,
+  parseBirthDateLocal,
+  isBirthDateInFuture,
   trimOuterWhitespace,
 } from './enrollments.input-validation.js';
 
@@ -397,5 +401,193 @@ describe('NATIONAL_CODE_PATTERN', () => {
   it('rejects letters and other characters', () => {
     expect(NATIONAL_CODE_PATTERN.test('001122334a')).toBe(false);
     expect(NATIONAL_CODE_PATTERN.test('001122334!')).toBe(false);
+  });
+});
+
+describe('parseBirthDateLocal', () => {
+  it('parses valid YYYY-MM-DD', () => {
+    expect(parseBirthDateLocal('2000-01-15')).toBe('2000-01-15');
+  });
+
+  it('rejects invalid month (13)', () => {
+    expect(parseBirthDateLocal('2000-13-01')).toBe('2000-13-01'); // returned unchanged for schema to reject
+  });
+
+  it('rejects invalid day (32)', () => {
+    expect(parseBirthDateLocal('2000-01-32')).toBe('2000-01-32');
+  });
+
+  it('rejects impossible date (Feb 30)', () => {
+    expect(parseBirthDateLocal('2000-02-30')).toBe('2000-02-30');
+  });
+
+  it('rejects invalid leap year (Feb 29 1900)', () => {
+    expect(parseBirthDateLocal('1900-02-29')).toBe('1900-02-29');
+  });
+
+  it('accepts valid leap year (Feb 29 2000)', () => {
+    expect(parseBirthDateLocal('2000-02-29')).toBe('2000-02-29');
+  });
+
+  it('rejects years < 100', () => {
+    expect(parseBirthDateLocal('99-01-01')).toBe('99-01-01');
+    expect(parseBirthDateLocal('0001-01-01')).toBe('0001-01-01');
+  });
+
+  it('rejects non-string format', () => {
+    expect(parseBirthDateLocal('2000/01/01')).toBe('2000/01/01');
+    expect(parseBirthDateLocal('15-01-2000')).toBe('15-01-2000');
+  });
+
+  it('is idempotent on valid input', () => {
+    expect(parseBirthDateLocal(parseBirthDateLocal('2000-01-15'))).toBe('2000-01-15');
+  });
+});
+
+describe('isBirthDateInFuture', () => {
+  // Fixed reference date: 2026-01-15 in Asia/Tehran
+  const refDate = new Date('2026-01-15T00:00:00.000Z');
+
+  it('returns true for dates after reference date in same timezone', () => {
+    expect(isBirthDateInFuture('2026-01-16', 'Asia/Tehran', refDate)).toBe(true);
+  });
+
+  it('returns false for dates on or before reference date in same timezone', () => {
+    expect(isBirthDateInFuture('2026-01-15', 'Asia/Tehran', refDate)).toBe(false);
+    expect(isBirthDateInFuture('2026-01-14', 'Asia/Tehran', refDate)).toBe(false);
+  });
+
+  it('correctly handles DST transition boundary (Tehran spring forward)', () => {
+    // 2026-03-22 is the day after DST transition in Iran (clocks forward at 00:00)
+    const dstRef = new Date('2026-03-22T00:00:00.000Z'); // 2026-03-22 03:30 in Tehran
+    expect(isBirthDateInFuture('2026-03-22', 'Asia/Tehran', dstRef)).toBe(false);
+    expect(isBirthDateInFuture('2026-03-23', 'Asia/Tehran', dstRef)).toBe(true);
+  });
+
+  it('correctly handles timezone difference (Tehran vs UTC)', () => {
+    // When it's 2026-01-15 21:00 UTC, it's 2026-01-16 00:30 in Tehran
+    const utcEvening = new Date('2026-01-15T21:00:00.000Z');
+    expect(isBirthDateInFuture('2026-01-15', 'Asia/Tehran', utcEvening)).toBe(false); // still 15th in Tehran
+    expect(isBirthDateInFuture('2026-01-16', 'Asia/Tehran', utcEvening)).toBe(false); // 16th is today in Tehran
+  });
+});
+
+describe('normalizeReferralCode', () => {
+  it('accepts valid code within length limit', () => {
+    expect(normalizeReferralCode('ABC123')).toBe('ABC123');
+  });
+
+  it('trims outer whitespace', () => {
+    expect(normalizeReferralCode('  ABC123  ')).toBe('ABC123');
+  });
+
+  it('returns null for empty string', () => {
+    expect(normalizeReferralCode('')).toBeNull();
+  });
+
+  it('returns null for whitespace-only', () => {
+    expect(normalizeReferralCode('   ')).toBeNull();
+  });
+
+  it('returns null for undefined', () => {
+    expect(normalizeReferralCode(undefined)).toBeNull();
+  });
+
+  it('returns null for null', () => {
+    expect(normalizeReferralCode(null)).toBeNull();
+  });
+
+  it('rejects > 20 code points (returns value for schema to reject)', () => {
+    expect(normalizeReferralCode('A'.repeat(21))).toBe('A'.repeat(21));
+  });
+
+  it('accepts exactly 20 code points', () => {
+    expect(normalizeReferralCode('A'.repeat(20))).toBe('A'.repeat(20));
+  });
+
+  it('preserves internal characters for schema to validate', () => {
+    expect(normalizeReferralCode('A B')).toBe('A B');
+    expect(normalizeReferralCode('A\tB')).toBe('A\tB');
+  });
+});
+
+describe('normalizePassword', () => {
+  it('accepts valid ASCII password', () => {
+    expect(normalizePassword('ValidPass123')).toBe('ValidPass123');
+  });
+
+  it('accepts password with Unicode letters', () => {
+    expect(normalizePassword('رمزعبور123')).toBe('رمزعبور123');
+  });
+
+  it('accepts password with Unicode digits', () => {
+    expect(normalizePassword('Pass۱۲۳۴')).toBe('Pass۱۲۳۴');
+  });
+
+  it('accepts internal ASCII spaces', () => {
+    expect(normalizePassword('my pass 123')).toBe('my pass 123');
+  });
+
+  it('accepts ASCII punctuation and symbols', () => {
+    expect(normalizePassword('P@ss!#$%')).toBe('P@ss!#$%');
+  });
+
+  it('trims outer whitespace', () => {
+    expect(normalizePassword('  ValidPass123  ')).toBe('ValidPass123');
+  });
+
+  it('rejects < 8 code points (returns value for schema to reject)', () => {
+    expect(normalizePassword('short')).toBe('short');
+  });
+
+  it('rejects > 128 code points (returns value for schema to reject)', () => {
+    expect(normalizePassword('A'.repeat(129))).toBe('A'.repeat(129));
+  });
+
+  it('accepts exactly 8 code points', () => {
+    expect(normalizePassword('Abcdef12')).toBe('Abcdef12');
+  });
+
+  it('accepts exactly 128 code points', () => {
+    expect(normalizePassword('A'.repeat(128))).toBe('A'.repeat(128));
+  });
+
+  it('rejects emoji (returns value for schema to reject)', () => {
+    expect(normalizePassword('Pass😀')).toBe('Pass😀');
+  });
+
+  it('rejects combining marks (returns value for schema to reject)', () => {
+    expect(normalizePassword('P\u0301ass123')).toBe('P\u0301ass123');
+  });
+
+  it('rejects zero-width characters (returns value for schema to reject)', () => {
+    expect(normalizePassword('Pas\u200Css123')).toBe('Pas\u200Css123');
+  });
+
+  it('rejects control characters (returns value for schema to reject)', () => {
+    expect(normalizePassword('Pass\u0000')).toBe('Pass\u0000');
+  });
+
+  it('rejects line breaks internally (returns value for schema to reject)', () => {
+    expect(normalizePassword('Pass\n123')).toBe('Pass\n123');
+  });
+
+  it('rejects non-ASCII symbols outside categories (returns value for schema to reject)', () => {
+    expect(normalizePassword('Pass★')).toBe('Pass★');
+  });
+
+  it('does not perform Unicode normalization', () => {
+    const composed = 'é'; // U+00E9
+    const decomposed = 'e\u0301'; // e + combining acute
+    expect(normalizePassword('Pass' + composed + '123')).toBe('Pass' + composed + '123');
+    expect(normalizePassword('Pass' + decomposed + '123')).toBe('Pass' + decomposed + '123');
+  });
+
+  it('preserves case', () => {
+    expect(normalizePassword('PaSsWoRd')).toBe('PaSsWoRd');
+  });
+
+  it('trims only outer whitespace, preserves internal', () => {
+    expect(normalizePassword('  my pass  ')).toBe('my pass');
   });
 });

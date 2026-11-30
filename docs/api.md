@@ -1,7 +1,7 @@
 # API Reference
 
 This is the human-readable reference of the Neo Bank HTTP API. The route
-inventory was extracted with `nestbruno` 0.7.0 (static analysis, 2026-11-15,
+inventory was extracted with `nestbruno` 0.7.0 (static analysis, 2026-12-01,
 `complete: true`, no diagnostics) and verified against the source. NestBruno
 extracts routes, parameters, and request-body field names; response shapes,
 error semantics, rate limits, and guards below come from the controllers,
@@ -91,16 +91,25 @@ All versioned endpoints follow the application-global contracts:
 
 ## Endpoints
 
-| Method | Path                            | Controller              | Handler            | Purpose                  |
-| ------ | ------------------------------- | ----------------------- | ------------------ | ------------------------ |
-| GET    | `/api/v1`                       | `AppController`         | `getHello`         | Smoke-check greeting     |
-| POST   | `/api/v1/enrollments/challenge` | `EnrollmentsController` | `requestChallenge` | Issue an enrollment OTP  |
-| POST   | `/api/v1/enrollments/verify`    | `EnrollmentsController` | `verify`           | Verify the OTP           |
-| GET    | `/health`                       | `HealthController`      | `check`            | Liveness probe           |
-| GET    | `/health/ready`                 | `HealthController`      | `checkReady`       | Readiness probe          |
-| GET    | `/problems/application-error`   | `ProblemsController`    | `applicationError` | Problem Type page (HTML) |
+| Method | Path                                                    | Controller              | Handler                   | Purpose                        |
+| ------ | ------------------------------------------------------- | ----------------------- | ------------------------- | ------------------------------ |
+| GET    | `/api/v1`                                               | `AppController`         | `getHello`                | Smoke-check greeting           |
+| POST   | `/api/v1/enrollments/challenge`                         | `EnrollmentsController` | `requestChallenge`        | Issue an enrollment OTP        |
+| POST   | `/api/v1/enrollments/verify`                            | `EnrollmentsController` | `verify`                  | Verify the OTP                 |
+| GET    | `/api/v1/enrollments/:publicId/progress`                | `EnrollmentsController` | `getProgress`             | Get enrollment progress        |
+| POST   | `/api/v1/enrollments/:publicId/step/national-code`      | `EnrollmentsController` | `submitNationalCode`      | Submit national code step      |
+| POST   | `/api/v1/enrollments/:publicId/step/full-name`          | `EnrollmentsController` | `submitFullName`          | Submit full name step          |
+| POST   | `/api/v1/enrollments/:publicId/step/birth-date`         | `EnrollmentsController` | `submitBirthDate`         | Submit birth date step         |
+| POST   | `/api/v1/enrollments/:publicId/step/referral-code`      | `EnrollmentsController` | `submitReferralCode`      | Submit referral code step      |
+| POST   | `/api/v1/enrollments/:publicId/step/username`           | `EnrollmentsController` | `submitUsername`          | Submit username step           |
+| POST   | `/api/v1/enrollments/:publicId/step/password`           | `EnrollmentsController` | `submitPassword`          | Submit password step           |
+| POST   | `/api/v1/enrollments/:publicId/step/occupation`         | `EnrollmentsController` | `submitOccupation`        | Submit occupation step         |
+| POST   | `/api/v1/enrollments/:publicId/step/video-verification` | `EnrollmentsController` | `submitVideoVerification` | Submit video verification step |
+| GET    | `/health`                                               | `HealthController`      | `check`                   | Liveness probe                 |
+| GET    | `/health/ready`                                         | `HealthController`      | `checkReady`              | Readiness probe                |
+| GET    | `/problems/application-error`                           | `ProblemsController`    | `applicationError`        | Problem Type page (HTML)       |
 
-Source inventory: `nestbruno routes --format json` (6 routes,
+Source inventory: `nestbruno routes --format json` (15 routes,
 `complete: true`, no diagnostics). Development only (`APP_ENV=development`):
 Swagger UI at `/docs`, documents at `/docs/json` and `/docs/yaml` (ADR-014) —
 these are not part of the production API surface.
@@ -243,6 +252,149 @@ matches the authenticated enrollment.
   ("The provided national code is invalid." / «کد ملی واردشده معتبر نیست.»);
   `401` missing/invalid token; `403` scope or ownership mismatch; `409`
   step not allowed; `410` enrollment expired; `429` per-IP throttle
+  (20 requests/120 s).
+
+### POST `/api/v1/enrollments/:publicId/step/full-name`
+
+Submits the customer's full name (ADR-049). Requires a Bearer enrollment
+access token with the `enrollment:advance` scope and a path `publicId` that
+matches the authenticated enrollment.
+
+- **Request body** (JSON): `{ "firstName": "علی", "lastName": "نظری" }`
+  - `firstName`, `lastName` — strings canonicalized before validation by
+    `normalizeFullName` (NFC, Arabic→Persian letter map, harakat removal,
+    whitespace trim/collapse). Accepted only if the canonical form matches
+    the 34-letter allowlist (Persian alphabet + ة + ى; ZWNJ only between
+    letters) and is at most 50 code points. Unknown fields are rejected
+    (strict object).
+- **Response `200`** — envelope, `data`: `{ publicId, status, currentStep,
+  expiresAt }` (advances to `BIRTH_DATE`).
+- **Errors** — `400` Problem Details with localized validation message
+  ("The provided first name is invalid." / «نام واردشده معتبر نیست.»);
+  `401` missing/invalid token; `403` scope or ownership mismatch; `409`
+  step not allowed; `410` enrollment expired; `429` per-IP throttle
+  (20 requests/120 s).
+
+### POST `/api/v1/enrollments/:publicId/step/birth-date`
+
+Submits the customer's birth date (ADR-050). Requires a Bearer enrollment
+access token with the `enrollment:advance` scope and a path `publicId` that
+matches the authenticated enrollment.
+
+- **Request body** (JSON): `{ "birthDate": "1990-01-31" }`
+  - `birthDate` — string in `YYYY-MM-DD` format, canonicalized by
+    `parseBirthDateLocal` (strict format validation, real calendar date
+    including leap years, no future date in the Asia/Tehran calendar day).
+    Unknown fields are rejected (strict object).
+- **Response `200`** — envelope, `data`: `{ publicId, status, currentStep,
+  expiresAt }` (advances to `REFERRAL_CODE`).
+- **Errors** — `400` Problem Details with localized validation message
+  ("The provided birth date is invalid." / «تاریخ تولد واردشده معتبر نیست.»);
+  `401` missing/invalid token; `403` scope or ownership mismatch; `409`
+  step not allowed; `410` enrollment expired; `429` per-IP throttle
+  (20 requests/120 s).
+
+### POST `/api/v1/enrollments/:publicId/step/referral-code`
+
+Submits an optional referral code. Requires a Bearer enrollment
+access token with the `enrollment:advance` scope and a path `publicId` that
+matches the authenticated enrollment.
+
+- **Request body** (JSON): `{ "referralCode": "WELCOME2026" }` (optional)
+  - `referralCode` — optional string, max 20 code points. Canonicalized by
+    `normalizeReferralCode` (outer Unicode-whitespace trim; empty/whitespace
+    becomes absent/null). Unknown fields are rejected (strict object).
+- **Response `200`** — envelope, `data`: `{ publicId, status, currentStep,
+  expiresAt }` (advances to `USERNAME`).
+- **Errors** — `400` Problem Details with localized validation message
+  ("The provided referral code is invalid." / «کد معرف واردشده معتبر نیست.»);
+  `401` missing/invalid token; `403` scope or ownership mismatch; `409`
+  step not allowed; `410` enrollment expired; `429` per-IP throttle
+  (20 requests/120 s).
+
+### POST `/api/v1/enrollments/:publicId/step/username`
+
+Submits the desired username. Requires a Bearer enrollment
+access token with the `enrollment:advance` scope and a path `publicId` that
+matches the authenticated enrollment.
+
+- **Request body** (JSON): `{ "username": "ali_reza" }`
+  - `username` — string, 3–30 characters, lowercase alphanumeric with `.`,
+    `_`, `-`. Normalized to lowercase before validation. Unknown fields
+    are rejected (strict object).
+- **Response `200`** — envelope, `data`: `{ publicId, status, currentStep,
+  expiresAt }` (advances to `PASSWORD`).
+- **Errors** — `400` Problem Details with localized validation message
+  ("The provided username is invalid." / «نام کاربری واردشده معتبر نیست.»);
+  `401` missing/invalid token; `403` scope or ownership mismatch; `409`
+  step not allowed (including username already taken); `410` enrollment
+  expired; `429` per-IP throttle (20 requests/120 s).
+
+### POST `/api/v1/enrollments/:publicId/step/password`
+
+Submits the plaintext password. Requires a Bearer enrollment
+access token with the `enrollment:advance` scope and a path `publicId` that
+matches the authenticated enrollment.
+
+- **Request body** (JSON): `{ "password": "P@ssw0rd123" }`
+  - `password` — string, 8–128 Unicode code points. Allowed charset:
+    Unicode letters (`\p{L}`), Unicode decimal digits (`\p{Nd}`), ASCII
+    punctuation/symbols (`!"#$%&'()*+,-./:;<=>?@[\]^_\`{|}~`), and internal
+    ASCII space (0x20). Outer whitespace is trimmed by `normalizePassword`.
+    No complexity rules. The service hashes with Argon2id (memory 19456 KiB,
+    time cost 2, parallelism 1) before persisting. Unknown fields are
+    rejected (strict object).
+- **Response `200`** — envelope, `data`: `{ publicId, status, currentStep,
+  expiresAt }` (advances to `OCCUPATION`).
+- **Errors** — `400` Problem Details with localized validation message
+  (min: "Password must be at least 8 characters." / «رمز عبور باید حداقل ۸ حرف باشد.»,
+  max: "Password must be at most 128 characters." / «رمز عبور باید حداکثر ۱۲۸ حرف باشد.»,
+  charset: "Password contains invalid characters." / «رمز عبور شامل کاراکترهای نامعتبر است.»);
+  `401` missing/invalid token; `403` scope or ownership mismatch; `409`
+  step not allowed; `410` enrollment expired; `429` per-IP throttle
+  (20 requests/120 s).
+
+### POST `/api/v1/enrollments/:publicId/step/occupation`
+
+Submits the customer's occupation. Requires a Bearer enrollment
+access token with the `enrollment:advance` scope and a path `publicId` that
+matches the authenticated enrollment.
+
+- **Request body** (JSON): `{ "occupation": "دانشجو" }`
+  - `occupation` — string, max 100 characters (free text per developer
+    decision). Unknown fields are rejected (strict object).
+- **Response `200`** — envelope, `data`: `{ publicId, status, currentStep,
+  expiresAt }` (advances to `VIDEO_VERIFICATION`).
+- **Errors** — `400` Problem Details with localized validation message
+  ("The provided occupation is invalid." / «شغل واردشده معتبر نیست.»);
+  `401` missing/invalid token; `403` scope or ownership mismatch; `409`
+  step not allowed; `410` enrollment expired; `429` per-IP throttle
+  (20 requests/120 s).
+
+### POST `/api/v1/enrollments/:publicId/step/video-verification`
+
+Completes the enrollment form. Requires a Bearer enrollment
+access token with the `enrollment:advance` scope and a path `publicId` that
+matches the authenticated enrollment.
+
+- **Request body** (JSON): `{}` (empty — video upload and storage reference
+  recording are deferred)
+- **Response `200`** — envelope, `data`: `{ publicId, status, currentStep,
+  expiresAt }` (transitions to `PENDING_REVIEW` with `currentStep = COMPLETED`).
+- **Errors** — `400` Problem Details; `401` missing/invalid token; `403`
+  scope or ownership mismatch; `409` step not allowed; `410` enrollment
+  expired; `429` per-IP throttle (20 requests/120 s).
+
+### GET `/api/v1/enrollments/:publicId/progress`
+
+Retrieves the current enrollment progress. Requires a Bearer enrollment
+access token with the `enrollment:progress` scope and a path `publicId` that
+matches the authenticated enrollment.
+
+- **Response `200`** — envelope, `data`: `{ publicId, status, currentStep,
+  expiresAt }`
+- **Errors** — `401` missing/invalid token; `403` scope or ownership
+  mismatch; `410` enrollment expired; `429` per-IP throttle
   (20 requests/120 s).
 
 ### GET `/health`

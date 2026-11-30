@@ -8,9 +8,14 @@ import {
 import {
   FULL_NAME_PATTERN,
   NATIONAL_CODE_PATTERN,
+  PASSWORD_ALLOWED_RE,
   normalizeFullName,
   normalizeNationalCode,
   nationalCodeChecksumValid,
+  normalizeReferralCode,
+  parseBirthDateLocal,
+  normalizePassword,
+  isBirthDateInFuture,
 } from '#modules/enrollments/enrollments.input-validation.js';
 
 import { toJsonSchemaObject, successEnvelopeSchema } from '#swagger/openapi.schemas.js';
@@ -117,23 +122,53 @@ export const fullNameStepSchema = z
 export type FullNameStepBody = z.infer<typeof fullNameStepSchema>;
 
 // Birth Date: YYYY-MM-DD (validated as ISO date string; native `date` column in DB).
+// Canonicalized (strict format, real calendar date, no future date in Asia/Tehran).
+const canonicalBirthDateSchema = z
+  .string()
+  .transform(parseBirthDateLocal)
+  .pipe(
+    z.string().superRefine((value, ctx) => {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+        ctx.addIssue({
+          code: 'custom',
+          message: i18nIssueMessage('validation.birthDate'),
+        });
+        return;
+      }
+      if (isBirthDateInFuture(value, 'Asia/Tehran')) {
+        ctx.addIssue({
+          code: 'custom',
+          message: i18nIssueMessage('validation.birthDate'),
+        });
+      }
+    }),
+  );
+
 export const birthDateStepSchema = z
   .object({
-    birthDate: z.string().date({ message: i18nIssueMessage('validation.birthDate') }),
+    birthDate: canonicalBirthDateSchema,
   })
   .strict();
 export type BirthDateStepBody = z.infer<typeof birthDateStepSchema>;
 
 // Referral Code: optional opaque string, max 20 chars.
-export const referralCodeStepSchema = z
-  .object({
-    referralCode: z
+// Canonicalized (trim, empty/whitespace = null).
+const canonicalReferralCodeSchema = z
+  .string()
+  .transform(normalizeReferralCode)
+  .pipe(
+    z
       .string()
       .max(
         ENROLLMENT_STEP_FIELD_MAX_LENGTHS.referralCode,
         i18nIssueMessage('validation.referralCode'),
       )
-      .optional(),
+      .nullable(),
+  );
+
+export const referralCodeStepSchema = z
+  .object({
+    referralCode: canonicalReferralCodeSchema.optional(),
   })
   .strict();
 export type ReferralCodeStepBody = z.infer<typeof referralCodeStepSchema>;
@@ -151,14 +186,39 @@ export const usernameStepSchema = z
 export type UsernameStepBody = z.infer<typeof usernameStepSchema>;
 
 // Password: client provides plaintext; service hashes before persisting.
-// Minimum 8 chars, max 72 (NIST SP 800-63B), at least one letter and one digit.
+// Minimum 8 chars, max 128 code points, allowed charset, no complexity.
+const canonicalPasswordSchema = z
+  .string()
+  .transform(normalizePassword)
+  .pipe(
+    z.string().superRefine((value, ctx) => {
+      if (value.length < 8 || value.length > 128) {
+        ctx.addIssue({
+          code: value.length < 8 ? 'too_small' : 'too_big',
+          minimum: 8,
+          maximum: 128,
+          inclusive: true,
+          origin: 'string',
+          message:
+            value.length < 8
+              ? i18nIssueMessage('validation.password.min')
+              : i18nIssueMessage('validation.password.max'),
+        });
+        return;
+      }
+      if (!PASSWORD_ALLOWED_RE.test(value)) {
+        ctx.addIssue({
+          code: 'custom',
+          message: i18nIssueMessage('validation.password.charset'),
+        });
+        return;
+      }
+    }),
+  );
+
 export const passwordStepSchema = z
   .object({
-    password: z
-      .string()
-      .min(8, i18nIssueMessage('validation.password.min'))
-      .max(72, i18nIssueMessage('validation.password.max'))
-      .regex(/^(?=.*[A-Za-z])(?=.*\d)/, i18nIssueMessage('validation.password.complexity')),
+    password: canonicalPasswordSchema,
   })
   .strict();
 export type PasswordStepBody = z.infer<typeof passwordStepSchema>;

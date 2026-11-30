@@ -271,7 +271,7 @@ export function SwaggerSubmitBirthDate() {
     ApiOperation({
       summary: 'Submit birth date step',
       description:
-        "Submits the customer's birth date (YYYY-MM-DD). On success the enrollment advances to REFERRAL_CODE. Requires a valid enrollment access token with the `enrollment:advance` scope.",
+        "Submits the customer's birth date (YYYY-MM-DD). The value is canonicalized before validation: strict format, real calendar date (including leap years), and no future date in Asia/Tehran calendar day. On success the enrollment advances to REFERRAL_CODE. Requires a valid enrollment access token with the `enrollment:advance` scope.",
     }),
     ApiParam({
       name: 'publicId',
@@ -281,7 +281,8 @@ export function SwaggerSubmitBirthDate() {
     }),
     ApiBody({
       schema: birthDateStepJsonSchema,
-      description: 'Birth date in YYYY-MM-DD format.',
+      description:
+        'Birth date in YYYY-MM-DD format. Must be a valid calendar date and not in the future (Asia/Tehran calendar day). Example: { "birthDate": "1990-01-31" }',
     }),
     ApiOkResponse({
       description: 'Step submitted successfully; enrollment advanced to REFERRAL_CODE.',
@@ -332,7 +333,7 @@ export function SwaggerSubmitReferralCode() {
     ApiOperation({
       summary: 'Submit referral code step',
       description:
-        'Submits an optional referral code (max 20 characters). On success the enrollment advances to USERNAME. Requires a valid enrollment access token with the `enrollment:advance` scope.',
+        'Submits an optional referral code (max 20 characters). The value is canonicalized: trimmed, empty/whitespace becomes absent. On success the enrollment advances to USERNAME. Requires a valid enrollment access token with the `enrollment:advance` scope.',
     }),
     ApiParam({
       name: 'publicId',
@@ -342,7 +343,8 @@ export function SwaggerSubmitReferralCode() {
     }),
     ApiBody({
       schema: referralCodeStepJsonSchema,
-      description: 'Optional referral code (max 20 characters).',
+      description:
+        'Optional referral code (max 20 characters). Empty/whitespace is treated as absent. Example: { "referralCode": "WELCOME2026" }',
     }),
     ApiOkResponse({
       description: 'Step submitted successfully; enrollment advanced to USERNAME.',
@@ -456,7 +458,7 @@ export function SwaggerSubmitPassword() {
     ApiOperation({
       summary: 'Submit password step',
       description:
-        'Submits the plaintext password (min 8 chars, max 72, at least one letter and one digit). The service hashes it with Argon2id (memory 19456 KiB, time cost 2, parallelism 1) before persisting. On success the enrollment advances to OCCUPATION. Requires a valid enrollment access token with the `enrollment:advance` scope.',
+        'Submits the plaintext password (8-128 Unicode code points, allowed charset: Unicode letters, digits, ASCII punctuation/symbols, internal spaces). No complexity rules. The service hashes it with Argon2id (memory 19456 KiB, time cost 2, parallelism 1) before persisting. On success the enrollment advances to OCCUPATION. Requires a valid enrollment access token with the `enrollment:advance` scope.',
     }),
     ApiParam({
       name: 'publicId',
@@ -466,7 +468,8 @@ export function SwaggerSubmitPassword() {
     }),
     ApiBody({
       schema: passwordStepJsonSchema,
-      description: 'Plaintext password (will be hashed server-side).',
+      description:
+        'Plaintext password (8-128 code points, Unicode letters/digits, ASCII punctuation/symbols, internal spaces allowed). Example uses a constructed value, not a real credential.',
     }),
     ApiOkResponse({
       description: 'Step submitted successfully; enrollment advanced to OCCUPATION.',

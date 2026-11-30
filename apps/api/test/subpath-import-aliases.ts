@@ -36,4 +36,5 @@ export const subpathImportAliases = [
     find: '#swagger/',
     replacement: fileURLToPath(new URL('../src/shared/swagger/', import.meta.url)),
   },
+  { find: '#shared/', replacement: fileURLToPath(new URL('../src/shared/', import.meta.url)) },
 ];

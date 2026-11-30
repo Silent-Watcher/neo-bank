@@ -8,8 +8,6 @@
  * `safeParse` as an exception and surface as a 500, while a failing check
  * becomes an issue the validation pipe translates.
  */
-
-// `String.prototype.trim()` also strips U+FEFF, a format character the
 // contracts reject rather than remove, so the trim is spelled out.
 const LEADING_WHITESPACE = /^\p{White_Space}+/u;
 const TRAILING_WHITESPACE = /\p{White_Space}+$/u;
@@ -152,4 +150,93 @@ export function nationalCodeChecksumValid(digits: string): boolean {
   const remainder = sum % 11;
   const expected = remainder < 2 ? remainder : 11 - remainder;
   return digits.charCodeAt(9) - 48 === expected;
+}
+
+/**
+ * Password character allowlist:
+ * - \p{L} (Unicode letters)
+ * - \p{Nd} (Unicode decimal digits)
+ * - Printable ASCII punctuation/symbols: !"#$%&'()*+,-./:;<=>?@[\]^_`{|}~
+ * - ASCII space (0x20) — permitted between characters (leading/trailing trimmed by `trimOuterWhitespace`)
+ * All other code points are rejected.
+ */
+export const PASSWORD_ALLOWED_RE = /^[\p{L}\p{Nd}!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~ ]+$/u;
+
+/**
+ * Password normalization: outer trim only.
+ * Validation (length 8–128, charset) is performed by the schema's superRefine.
+ * Never throws — returns the trimmed value for the schema to validate.
+ */
+export function normalizePassword(value: string): string {
+  return trimOuterWhitespace(value);
+}
+
+/**
+ * Referral code: outer trim, empty/whitespace means absent (null),
+ * max 20 code points.
+ * Never throws; returns the trimmed value (or null for empty/whitespace).
+ * Validation (length ≤ 20) is deferred to the schema's superRefine.
+ */
+export function normalizeReferralCode(value: string | undefined | null): string | null {
+  if (value === undefined || value === null) return null;
+  const trimmed = trimOuterWhitespace(value);
+  if (trimmed === '') return null;
+  // Do not throw on length > 20; return the value for schema to validate
+  return trimmed;
+}
+
+/**
+ * Birth date parsing helper: parse YYYY-MM-DD as local date parts.
+ * Returns the canonical YYYY-MM-DD string if format is valid, otherwise returns
+ * the original input so the schema's superRefine can reject it with a localized message.
+ * Never throws — validation is deferred to the schema's superRefine.
+ */
+export function parseBirthDateLocal(value: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    return value; // let superRefine reject
+  }
+  const [yearStr, monthStr, dayStr] = value.split('-');
+  const year = Number(yearStr);
+  const month = Number(monthStr);
+  const day = Number(dayStr);
+  if (year < 100) {
+    return value; // let superRefine reject
+  }
+  // Validate by constructing UTC date and checking round-trip
+  const utc = new Date(Date.UTC(year, month - 1, day));
+  if (
+    utc.getUTCFullYear() !== year ||
+    utc.getUTCMonth() !== month - 1 ||
+    utc.getUTCDate() !== day
+  ) {
+    return value; // let superRefine reject
+  }
+  // Return canonical YYYY-MM-DD
+  return `${yearStr}-${monthStr}-${dayStr}`;
+}
+
+/**
+ * Checks if a birth date (YYYY-MM-DD) is in the future relative to the
+ * current calendar date in the specified IANA timezone (e.g., 'Asia/Tehran').
+ * Uses the shared `calendarDayUtcRange` to compare calendar dates, not timestamps.
+ * Returns true if the birth date is in the future (invalid).
+ * Accepts an optional `now` parameter for testability (defaults to `new Date()`).
+ */
+export function isBirthDateInFuture(
+  birthDate: string,
+  timeZone: string,
+  now: Date = new Date(),
+): boolean {
+  // Derive today's calendar date in the target timezone using Intl.DateTimeFormat
+  // This correctly handles DST transitions and timezone offsets
+  const todayInZone = new Intl.DateTimeFormat('en-CA', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(now); // e.g., "2026-12-01" in Asia/Tehran
+
+  // Compare calendar dates directly (lexicographic comparison of ISO format works)
+  // birthDate is in YYYY-MM-DD format, todayInZone is also in YYYY-MM-DD format
+  return birthDate > todayInZone;
 }

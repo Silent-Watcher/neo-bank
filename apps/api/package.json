@@ -47,6 +47,10 @@
     "#http/*": {
       "types": "./src/shared/http/*",
       "default": "./dist/shared/http/*"
+    },
+    "#shared/*": {
+      "types": "./src/shared/*",
+      "default": "./dist/shared/*"
     }
   },
   "scripts": {
