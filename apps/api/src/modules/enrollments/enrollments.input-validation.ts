@@ -8,6 +8,8 @@
  * `safeParse` as an exception and surface as a 500, while a failing check
  * becomes an issue the validation pipe translates.
  */
+import { RESERVED_USERNAMES } from '#modules/enrollments/enrollments.enums.js';
+
 // contracts reject rather than remove, so the trim is spelled out.
 const LEADING_WHITESPACE = /^\p{White_Space}+/u;
 const TRAILING_WHITESPACE = /\p{White_Space}+$/u;
@@ -239,4 +241,43 @@ export function isBirthDateInFuture(
   // Compare calendar dates directly (lexicographic comparison of ISO format works)
   // birthDate is in YYYY-MM-DD format, todayInZone is also in YYYY-MM-DD format
   return birthDate > todayInZone;
+}
+
+/**
+ * Normalizes a username: lowercases, validates ASCII alphanumeric + underscore,
+ * rejects consecutive underscores, rejects reserved names (after removing all underscores).
+ * Returns the lowercase canonical form. Never throws; validation is deferred to schema.
+ */
+export function normalizeUsername(value: string): string {
+  if (typeof value !== 'string') return value;
+  const trimmed = trimOuterWhitespace(value);
+  const lower = trimmed.toLowerCase();
+
+  // ASCII alphanumeric + underscore only
+  if (!/^[A-Za-z0-9_]{3,30}$/.test(trimmed)) {
+    return lower; // let schema regex reject
+  }
+
+  // No consecutive underscores
+  if (lower.includes('__')) {
+    return lower; // let schema regex reject
+  }
+
+  // Reserved names: remove all underscores, exact match against canonical list
+  const withoutUnderscores = lower.replace(/_/g, '');
+  if (RESERVED_USERNAMES.includes(withoutUnderscores as (typeof RESERVED_USERNAMES)[number])) {
+    return lower; // let schema regex reject
+  }
+
+  return lower;
+}
+
+/**
+ * Checks if a username is reserved (after removing all underscores).
+ * Used by schema superRefine for clear error message.
+ */
+export function isReservedUsername(value: string): boolean {
+  if (typeof value !== 'string') return false;
+  const withoutUnderscores = value.toLowerCase().replace(/_/g, '');
+  return RESERVED_USERNAMES.includes(withoutUnderscores as (typeof RESERVED_USERNAMES)[number]);
 }

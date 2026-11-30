@@ -15,6 +15,7 @@ import {
   ENROLLMENT_STEPS,
   ENROLLMENT_TTL_MS,
   ENROLLMENT_USERNAME_FORMAT,
+  ENROLLMENT_USERNAME_NO_DOUBLE_UNDERSCORE,
   PASSWORD_HASH_MAX_LENGTH,
 } from '#modules/enrollments/enrollments.enums.js';
 import type { EnrollmentStatus, EnrollmentStep } from '#modules/enrollments/enrollments.enums.js';
@@ -62,7 +63,7 @@ const lengthCheck = (column: string, max: number): string => `char_length(${colu
 })
 @Check({
   name: ENROLLMENT_SCHEMA_CONSTRAINT_NAMES.usernameFormat,
-  expression: `username ~ '${ENROLLMENT_USERNAME_FORMAT}'`,
+  expression: `username ~ '${ENROLLMENT_USERNAME_FORMAT}' AND username ${ENROLLMENT_USERNAME_NO_DOUBLE_UNDERSCORE}`,
 })
 @Check({
   name: ENROLLMENT_SCHEMA_CONSTRAINT_NAMES.firstNameLength,

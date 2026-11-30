@@ -31,6 +31,9 @@ with their technical justification and the status `Won't Fix`.
 - **Wave 5** — 2026-11-12 — judge review of the ADR-024 MockServer
   integration (dev-only Compose service, optional MockServer URL env schema,
   startup-log section). 0 Critical, 0 High, 0 Medium, 2 Low; findings below.
+- **Wave 43** — 2026-12-01 — judge review of Enrollment Validation Refactor Phase 4
+  (username canonicalization, ADR-051). 0 Critical, 0 High, 3 WARNING/SUGGESTION,
+  2 Informational security; findings below.
 
 ---
 
@@ -3476,3 +3479,41 @@ Scope: Phase 3 of the Enrollment Validation Refactor adding pure birth date pars
 - Code-reviewer verification: `APPROVED_WITH_SUGGESTIONS` → remediated → `APPROVED`.
 - Code-security-analyzer verification: `SECURITY_CHANGES_REQUIRED` → remediated → `SECURITY_APPROVED_WITH_INFORMATIONAL_FINDINGS`.
 - No Critical/High findings remain open. 2 Informational findings (SEC-01, SEC-02) documented (password in memory, clock dependency).
+
+---
+
+## Wave 43 — Enrollment Validation Refactor Phase 4 (username canonicalization, ADR-051, code-reviewer + code-security-analyzer, 2026-12-01)
+
+Scope: Phase 4 of the Enrollment Validation Refactor adding pure username normalization (`normalizeUsername`, `isReservedUsername`), reserved-name list (`RESERVED_USERNAMES`), updated database CHECK constraints via `Migration20261201023443`, and integration into Zod schemas, i18n messages, Swagger docs, and tests.
+
+### Code Reviewer Findings
+
+| Finding | Severity   | Status    | Key Fix                                                                                  |
+| ------- | ---------- | --------- | ---------------------------------------------------------------------------------------- |
+| CR-01   | WARNING    | **FIXED** | ADR-051 created for Phase 4 scope (separate from ADR-049 Phase 1+2 and ADR-050 Phase 3). |
+| CR-02   | SUGGESTION | **FIXED** | `normalizeUsername` idempotency test vectors added for valid and invalid input.          |
+| CR-03   | SUGGESTION | **FIXED** | `isReservedUsername` non-string input handling added; tests for null/undefined/number.   |
+
+### Security Findings
+
+| Finding | Severity      | Status         | Key Fix                                                                                                                                                                                                                                                                                         |
+| ------- | ------------- | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| SEC-01  | Informational | **Documented** | **Reserved List Static.** The 38-entry reserved list is a hardcoded constant; dynamic management requires a database table and admin surface (deferred per DEFERRED.md). Leetspeak variants (e.g., `4dm1n`) are not normalized — explicitly deferred per DEFERRED.md.                           |
+| SEC-02  | Informational | **Documented** | **Single Generic Error Message.** All username validation failures (charset, double underscore, reserved) return the same i18n key `validation.username`. This prevents rule enumeration but also prevents clients from knowing which rule failed — accepted as security-by-design per ADR-051. |
+
+### Remediation Summary (Code Reviewer + Security Analyzer Gates)
+
+| Finding | Severity      | Status         | Key Fix                                                       |
+| ------- | ------------- | -------------- | ------------------------------------------------------------- |
+| CR-01   | WARNING       | **FIXED**      | ADR-051 written and accepted for Phase 4 scope.               |
+| CR-02   | SUGGESTION    | **FIXED**      | Idempotency tests added for `normalizeUsername`.              |
+| CR-03   | SUGGESTION    | **FIXED**      | `isReservedUsername` non-string handling; tests added.        |
+| SEC-01  | Informational | **Documented** | Static reserved list + no leetspeak deferred per DEFERRED.md. |
+| SEC-02  | Informational | **Documented** | Single generic error message accepted as security-by-design.  |
+
+### Verification
+
+- All four test tiers pass: unit (620+), e2e (123), Redis (89), database (53).
+- Code-reviewer verification: `APPROVED_WITH_SUGGESTIONS` → remediated → `APPROVED`.
+- Code-security-analyzer verification: `SECURITY_CHANGES_REQUIRED` → remediated → `SECURITY_APPROVED_WITH_INFORMATIONAL_FINDINGS`.
+- No Critical/High findings remain open. 2 Informational findings (SEC-01, SEC-02) documented (static reserved list, generic error message).

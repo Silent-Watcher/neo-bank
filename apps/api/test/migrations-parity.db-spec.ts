@@ -13,6 +13,7 @@ import { Migration20261122000737 } from '#database/migrations/Migration202611220
 import { Migration20261122011051 } from '#database/migrations/Migration20261122011051.js';
 import { Migration20261124182507 } from '#database/migrations/Migration20261124182507.js';
 import { Migration20261125220000 } from '#database/migrations/Migration20261125220000.js';
+import { Migration20261201023443 } from '#database/migrations/Migration20261201023443.js';
 
 import { startTestPostgres } from './testcontainers.js';
 import type { TestPostgres } from './testcontainers.js';
@@ -37,6 +38,7 @@ const MIGRATIONS_LIST = [
   { name: 'Migration20261122011051', class: Migration20261122011051 },
   { name: 'Migration20261124182507', class: Migration20261124182507 },
   { name: 'Migration20261125220000', class: Migration20261125220000 },
+  { name: 'Migration20261201023443', class: Migration20261201023443 },
 ];
 
 beforeAll(async () => {

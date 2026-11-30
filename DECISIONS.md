@@ -3007,3 +3007,97 @@ Per-request CPU only: a few regex passes and date constructions over short strin
 
 - Task "Enrollment Validation Refactor & Database Query Governance" §4; prompt record `_070`.
 - ADR-049, ADR-043, ADR-030, ADR-033, ADR-021.
+
+---
+
+## ADR-051: Enrollment Username Canonicalization — Pure Normalizer Before Validation
+
+- **Status:** Accepted
+- **Date:** 2026-12-01
+- **Scope:** Phase 4 of the Enrollment Validation Refactor (username). Phase 1 (full name) and Phase 2 (national code) are covered by ADR-049. Phase 3 (birth date, referral code, password) is covered by ADR-050. Occupation and video verification remain at their pre-refactor validation.
+
+### Context
+
+The username step accepted a loosely validated string matching the database CHECK `^[a-z0-9._-]{3,30}$` (allowing dots, hyphens, and underscores). The task "Enrollment Validation Refactor & Database Query Governance" (§4.5) confirms a strict target contract for the username field: ASCII alphanumeric plus underscore only, 3–30 characters, lowercased, no consecutive underscores, and a reserved-name list. Installed-source facts shape the design:
+
+1. Zod 4.6.7 `z.string().min()`/`.max()` count Unicode code points (`v4/core/checks.js:272`).
+2. `String.prototype.trim()` also removes U+FEFF, which the contract classifies as a rejected format character.
+3. The database CHECK constraints must be updated via a forward migration (ADR-033) to match the new application contract: `username ~ '^[a-z0-9_]{3,30}$'` and `username !~ '__'`.
+
+### Decision
+
+1. **One pure validation module.** All canonicalization and rule checks are exported pure functions in `enrollments.input-validation.ts`. Zod schemas compose them as transform-then-pipe, so controllers and services receive canonical values and persistence code is unchanged. Constants stay in `enrollments.enums.ts`. No dependency is added.
+
+2. **Username Normalization (`normalizeUsername`):**
+   - Outer Unicode whitespace trim (shared `trimOuterWhitespace`).
+   - Lowercase the trimmed value.
+   - ASCII alphanumeric + underscore charset check (3–30 characters) — if the original input fails this, return the lowercased value for the schema regex to reject.
+   - No consecutive underscores (`__`) — if found, return the lowercased value for the schema regex to reject.
+   - Reserved names: remove all underscores from the lowercased value, exact match against the canonical `RESERVED_USERNAMES` list (38 entries). If matched, return the lowercased value for the schema regex to reject.
+   - On success, return the lowercase canonical form.
+
+3. **Reserved Username Check (`isReservedUsername`):**
+   - Pure function used by the schema's `superRefine` for a clear error message path.
+   - Lowercases input, removes all underscores, checks exact membership in `RESERVED_USERNAMES`.
+
+4. **Constants (`enrollments.enums.ts`):**
+   - `ENROLLMENT_USERNAME_FORMAT = '^[a-z0-9_]{3,30}$'` (replaces the old `^[a-z0-9._-]{3,30}$`).
+   - `ENROLLMENT_USERNAME_NO_DOUBLE_UNDERSCORE = "!~ '__'"` (SQL fragment for the consecutive-underscore CHECK).
+   - `RESERVED_USERNAMES`: 38 canonical lowercase entries, deduplicated. Checked by exact equality after removing all underscores from the submitted username (e.g., `a_d_m_i_n` → `admin`).
+
+5. **Database Migration (`Migration20261201023443`):**
+   - Drops the old `username ~ '^[a-z0-9._-]{3,30}$'` CHECK.
+   - Adds the new `username ~ '^[a-z0-9_]{3,30}$'` CHECK.
+   - Adds the `username !~ '__'` CHECK for no consecutive underscores.
+   - The `ENROLLMENT_SCHEMA_CONSTRAINT_NAMES` object carries the constraint names (`usernameFormat`, `usernameNoDoubleUnderscore`) — single source for entity decorators, migration SQL, and verification specs.
+
+6. **Zod Schema (`usernameStepSchema`):**
+   - `transform(normalizeUsername).pipe(superRefine(charset → double underscore → reserved))` with a single i18n key `validation.username` for all three rejection paths (indistinguishable by design).
+
+7. **Strict objects.** Every Enrollment request schema keeps `.strict()`, with a regression test over all ten.
+
+8. **Messages and Swagger.** Every new or changed message exists in both locales; wording is reviewed before writing. Swagger request schemas stay derived from Zod and show the canonical form. The `SwaggerSubmitUsername` description is updated to reflect the new format (lowercase only, no dots/hyphens, no consecutive underscores, reserved names rejected).
+
+### Options Considered
+
+- **Normalizing in controllers or services:** rejected — two representations would reach persistence and rules would be duplicated across endpoints.
+- **A new validation/Unicode dependency, or class-validator DTOs:** rejected — native capabilities cover every rule; the repository standard is Zod 4.
+- **A database CHECK for the reserved list:** rejected — the list is a static constant in Phase 4; a dedicated table is deferred (`DEFERRED.md` item "Reserved Username Database Management").
+- **Leetspeak normalization for reserved names:** rejected — explicitly deferred by developer decision (`DEFERRED.md` item "Leetspeak Username Detection").
+- **`String.prototype.trim()` for the shared trim:** rejected — it silently removes U+FEFF.
+
+### Rationale
+
+One canonical representation per field is decided in one place and reaches the database already validated. Each rule is a pure function testable with vectors. The reserved-name list covers system-critical identifiers; exact matching after underscore removal is the approved baseline. Nothing is added beyond the confirmed contract.
+
+### Security Assessment
+
+- Canonical lowercase storage prevents case-variant confusion (e.g., `Admin` vs `admin`).
+- Reserved-name blocking after underscore removal prevents impersonation via `a_d_m_i_n`, `_admin`, `admin_`, etc.
+- No consecutive underscores prevents visual spoofing (`user__name` vs `user_name`).
+- Single generic error message for all username validation failures prevents enumeration of which rule failed.
+- Dots and hyphens removed from the allowed charset — they were a legacy permissiveness with no business justification.
+- National code (Phase 2) stored as plaintext PII and checksum accepts trivial patterns — documented in `DEFERRED.md` (SEC-01, SEC-02).
+
+### Performance Implications
+
+Per-request CPU only: a few regex passes and string operations over strings of at most 30 characters. No database or Redis round trip is added.
+
+### Operational Implications
+
+- No configuration.
+- Migration required: `Migration20261201023443` updates the CHECK constraints. The migration is immutable and reviewed by `migration-reviewer` (ADR-033). The `migrations-parity.db-spec.ts` parity tier includes this migration in its replay list.
+- The reserved list is a static constant; dynamic management is deferred (`DEFERRED.md`).
+
+### Testing and Migration Implications
+
+- **Unit:** vector tests for every rule — valid lowercase, uppercase → lowercase, trim, consecutive underscore rejection, reserved name rejection (exact and underscore variations), charset rejection (dots, hyphens, spaces, Unicode), length boundaries (3 and 30), idempotency on valid and invalid input, non-string graceful handling. Separate tests for `isReservedUsername`.
+- **DB:** `enrollment.db-spec.ts` includes tests for the new username CHECK constraints (charset, length, consecutive underscores, dots, hyphens) and the partial unique index with expired-release semantics.
+- **Parity:** `migrations-parity.db-spec.ts` replays the new migration and asserts the same schema shape.
+- **E2E:** the username step endpoint through an authenticated enrollment token, including unknown-key rejection in both locales.
+- **Swagger:** document assertions updated.
+
+### References
+
+- Task "Enrollment Validation Refactor & Database Query Governance" §4.5; prompt record `_071`.
+- ADR-049, ADR-050, ADR-033, ADR-021.

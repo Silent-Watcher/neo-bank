@@ -100,8 +100,55 @@ export const ENROLLMENT_SCHEMA_CONSTRAINT_NAMES = {
  * then it is the one known duplicate.
  */
 export const ENROLLMENT_NATIONAL_CODE_FORMAT = '^[0-9]{10}$';
-export const ENROLLMENT_USERNAME_FORMAT = '^[a-z0-9._-]{3,30}$';
+export const ENROLLMENT_USERNAME_FORMAT = '^[a-z0-9_]{3,30}$';
+export const ENROLLMENT_USERNAME_NO_DOUBLE_UNDERSCORE = "!~ '__'";
 export const ENROLLMENT_PHONE_NUMBER_FORMAT = '^09[0-9]{9}$';
+
+/**
+ * Reserved usernames (ADR-051, Phase 4): canonical lowercase entries,
+ * deduplicated. Checked by exact equality after removing all underscores
+ * from the submitted username (e.g. `a_d_m_i_n` → `admin`).
+ */
+export const RESERVED_USERNAMES = [
+  'admin',
+  'administrator',
+  'admins',
+  'superadmin',
+  'root',
+  'support',
+  'help',
+  'helpdesk',
+  'customerservice',
+  'contact',
+  'info',
+  'security',
+  'moderator',
+  'mod',
+  'staff',
+  'operator',
+  'system',
+  'sys',
+  'service',
+  'services',
+  'api',
+  'webmaster',
+  'postmaster',
+  'noreply',
+  'operations',
+  'finance',
+  'billing',
+  'compliance',
+  'risk',
+  'fraud',
+  'official',
+  'verified',
+  'neobank',
+  'null',
+  'undefined',
+  'anonymous',
+  'guest',
+  'test',
+] as const;
 
 /**
  * Prose-field length contracts (ADR-042, master prompt §7.5): consumed by

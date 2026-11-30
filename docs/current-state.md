@@ -373,6 +373,20 @@ its shared entity base plus the first feature entity (`Enrollment`, table
   The service hashes with Argon2id (memory 19456 KiB, time cost 2, parallelism 1)
   before persistence. All three schemas use `transform → pipe(superRefine)` for
   validation with bilingual i18n messages. Unknown fields rejected (strict object).
+- Feature module `enrollments` (Phase 4 of the Validation Refactor — username,
+  ADR-051, `prompts/_071-enrollment-username-canonicalization.md`):
+  `POST /api/v1/enrollments/:publicId/step/username` canonicalizes `username`
+  through `normalizeUsername` (outer Unicode-whitespace trim, lowercase,
+  ASCII alphanumeric + underscore only, 3–30 characters, no consecutive
+  underscores, reserved-name rejection after removing all underscores).
+  The 38-entry `RESERVED_USERNAMES` list blocks system-critical identifiers
+  (e.g., `admin`, `support`, `system`, `api`) including underscore variations
+  (`a_d_m_i_n`, `_admin`, `admin_`). A single generic i18n message
+  (`validation.username`) covers all rejection paths. The database CHECK
+  constraints are updated via `Migration20261201023443` to enforce the new
+  format (`^[a-z0-9_]{3,30}$`) and the no-consecutive-underscores rule
+  (`!~ '__'`). Dots and hyphens are no longer permitted. Unknown fields
+  rejected (strict object).
 - Feature module `enrollments` (Phase 6 — progress endpoint):
   `GET /api/v1/enrollments/:publicId/progress` — retrieves current enrollment
   progress. Requires valid enrollment access token with `enrollment:progress`

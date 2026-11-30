@@ -319,9 +319,13 @@ access token with the `enrollment:advance` scope and a path `publicId` that
 matches the authenticated enrollment.
 
 - **Request body** (JSON): `{ "username": "ali_reza" }`
-  - `username` — string, 3–30 characters, lowercase alphanumeric with `.`,
-    `_`, `-`. Normalized to lowercase before validation. Unknown fields
-    are rejected (strict object).
+  - `username` — string, 3–30 characters, **lowercase ASCII alphanumeric
+    with underscore only** (`.`, `-` no longer permitted). Normalized to
+    lowercase before validation; outer Unicode whitespace is trimmed.
+    Consecutive underscores (`__`) are rejected. Reserved system names
+    (38 entries: `admin`, `support`, `system`, `api`, etc.) are rejected
+    after removing all underscores — e.g., `a_d_m_i_n`, `_admin`,
+    `admin_` all match `admin`. Unknown fields are rejected (strict object).
 - **Response `200`** — envelope, `data`: `{ publicId, status, currentStep,
   expiresAt }` (advances to `PASSWORD`).
 - **Errors** — `400` Problem Details with localized validation message

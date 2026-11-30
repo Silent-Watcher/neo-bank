@@ -1,10 +1,7 @@
 import { i18nIssueMessage } from '@nestjs/i18n';
 import { z } from 'zod';
 
-import {
-  ENROLLMENT_STEP_FIELD_MAX_LENGTHS,
-  ENROLLMENT_USERNAME_FORMAT,
-} from '#modules/enrollments/enrollments.enums.js';
+import { ENROLLMENT_STEP_FIELD_MAX_LENGTHS } from '#modules/enrollments/enrollments.enums.js';
 import {
   FULL_NAME_PATTERN,
   NATIONAL_CODE_PATTERN,
@@ -16,6 +13,8 @@ import {
   parseBirthDateLocal,
   normalizePassword,
   isBirthDateInFuture,
+  normalizeUsername,
+  isReservedUsername,
 } from '#modules/enrollments/enrollments.input-validation.js';
 
 import { toJsonSchemaObject, successEnvelopeSchema } from '#swagger/openapi.schemas.js';
@@ -67,9 +66,6 @@ export const verifyRequestSchema = z
   .strict();
 
 export type VerifyRequestBody = z.infer<typeof verifyRequestSchema>;
-
-// Derive the Zod regex from the single-source format constants (DEFERRED _061 #1).
-const usernamePattern = new RegExp(ENROLLMENT_USERNAME_FORMAT);
 
 // National Code: canonicalized (Persian/Arabic-Indic digits → ASCII, outer trim,
 // exactly 10 ASCII digits, Iranian mod-11 checksum). One generic message.
@@ -173,14 +169,44 @@ export const referralCodeStepSchema = z
   .strict();
 export type ReferralCodeStepBody = z.infer<typeof referralCodeStepSchema>;
 
-// Username: alphanumeric with . _ - , 3-30 chars (case-insensitive input;
-// the application normalizes to lowercase before persistence, ADR-042).
+// Username: ASCII alphanumeric + underscore only (3-30), lowercased, no consecutive
+// underscores, single leading/trailing underscore allowed, reserved names rejected.
+// The application normalizes to lowercase before persistence (ADR-042 amendment).
+const canonicalUsernameSchema = z
+  .string()
+  .transform(normalizeUsername)
+  .pipe(
+    z.string().superRefine((value, ctx) => {
+      // ASCII charset check (before lowercase, the normalizer preserves original)
+      if (!/^[A-Za-z0-9_]{3,30}$/.test(value)) {
+        ctx.addIssue({
+          code: 'custom',
+          message: i18nIssueMessage('validation.username'),
+        });
+        return;
+      }
+      // No consecutive underscores
+      if (value.includes('__')) {
+        ctx.addIssue({
+          code: 'custom',
+          message: i18nIssueMessage('validation.username'),
+        });
+        return;
+      }
+      // Reserved names (after removing all underscores)
+      if (isReservedUsername(value)) {
+        ctx.addIssue({
+          code: 'custom',
+          message: i18nIssueMessage('validation.username'),
+        });
+        return;
+      }
+    }),
+  );
+
 export const usernameStepSchema = z
   .object({
-    username: z
-      .string()
-      .transform((v) => v.toLowerCase())
-      .pipe(z.string().regex(usernamePattern, i18nIssueMessage('validation.username'))),
+    username: canonicalUsernameSchema,
   })
   .strict();
 export type UsernameStepBody = z.infer<typeof usernameStepSchema>;

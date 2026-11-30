@@ -325,7 +325,7 @@ describe('Enrollment persistence', () => {
       lastName: 'کامران',
       birthDate: '1991-09-06',
       referralCode: 'REF-42',
-      username: 'arash.k',
+      username: 'arash_k',
       passwordHash:
         '$argon2id$v=19$m=19456,t=2,p=1$OKQsonbz2gb+ijkidQc2Tg$7Y7Z259RTZBNWGCN8I9NY3ny6SoSPi8J8phV90eao1o',
       occupation: 'مهندس نرم‌افزار',
@@ -360,7 +360,7 @@ describe('Enrollment persistence', () => {
     expect(persisted.lastName).toBe('کامران');
     expect(persisted.birthDate).toBe('1991-09-06');
     expect(persisted.referralCode).toBe('REF-42');
-    expect(persisted.username).toBe('arash.k');
+    expect(persisted.username).toBe('arash_k');
     expect(persisted.passwordHash).toBe(
       '$argon2id$v=19$m=19456,t=2,p=1$OKQsonbz2gb+ijkidQc2Tg$7Y7Z259RTZBNWGCN8I9NY3ny6SoSPi8J8phV90eao1o',
     );
@@ -627,11 +627,11 @@ describe('Identifier release invariants (ADR-042)', () => {
     // Arrange
     const app = await createProbeApp(databaseUrl);
     const connection = app.get(EntityManager).getConnection();
-    await insertEnrollmentWithIdentity(connection, '09120000013', { username: 'shared.user' });
+    await insertEnrollmentWithIdentity(connection, '09120000013', { username: 'shared_user' });
 
     // Act & Assert
     await expect(
-      insertEnrollmentWithIdentity(connection, '09120000014', { username: 'shared.user' }),
+      insertEnrollmentWithIdentity(connection, '09120000014', { username: 'shared_user' }),
     ).rejects.toThrowError(new RegExp(ENROLLMENT_SCHEMA_CONSTRAINT_NAMES.usernameActiveUnique));
     await app.close();
   });
@@ -658,7 +658,7 @@ describe('Identifier release invariants (ADR-042)', () => {
     // Arrange
     const app = await createProbeApp(databaseUrl);
     const connection = app.get(EntityManager).getConnection();
-    const identity = { nationalCode: '1234567891', username: 'released.user' };
+    const identity = { nationalCode: '1234567891', username: 'released_user' };
     await insertEnrollmentWithIdentity(
       connection,
       '09120000017',
@@ -698,7 +698,7 @@ describe('Identifier release invariants (ADR-042)', () => {
 
     // Act & Assert
     for (const [index, status] of occupiedStatuses.entries()) {
-      const identity = { nationalCode: `123456789${index + 2}`, username: `occupied${index}.user` };
+      const identity = { nationalCode: `123456789${index + 2}`, username: `occupied${index}_user` };
       const phone = `0912000300${index + 1}`;
       await insertEnrollmentWithIdentity(connection, phone, identity, status);
       await expect(
@@ -743,7 +743,7 @@ describe('Step-data column contracts (ADR-042)', () => {
     // Act & Assert — the CHECK enforces the lowercase charset and the
     // 3–30 length window; uppercase input is rejected, not folded.
     await expect(
-      insertEnrollmentWithIdentity(connection, '09120000024', { username: 'Arash.K' }),
+      insertEnrollmentWithIdentity(connection, '09120000024', { username: 'Arash_K' }),
     ).rejects.toThrowError(new RegExp(ENROLLMENT_SCHEMA_CONSTRAINT_NAMES.usernameFormat));
     await expect(
       insertEnrollmentWithIdentity(connection, '09120000025', { username: 'ab' }),
@@ -754,6 +754,22 @@ describe('Step-data column contracts (ADR-042)', () => {
     await expect(
       insertEnrollmentWithIdentity(connection, '09120000027', { username: 'arash k' }),
     ).rejects.toThrowError(new RegExp(ENROLLMENT_SCHEMA_CONSTRAINT_NAMES.usernameFormat));
+
+    // Consecutive underscores rejected by username !~ '__' CHECK
+    await expect(
+      insertEnrollmentWithIdentity(connection, '09120000028', { username: 'user__name' }),
+    ).rejects.toThrowError(new RegExp(ENROLLMENT_SCHEMA_CONSTRAINT_NAMES.usernameFormat));
+
+    // Dots rejected by format CHECK
+    await expect(
+      insertEnrollmentWithIdentity(connection, '09120000029', { username: 'user.name' }),
+    ).rejects.toThrowError(new RegExp(ENROLLMENT_SCHEMA_CONSTRAINT_NAMES.usernameFormat));
+
+    // Hyphens rejected by format CHECK
+    await expect(
+      insertEnrollmentWithIdentity(connection, '09120000030', { username: 'user-name' }),
+    ).rejects.toThrowError(new RegExp(ENROLLMENT_SCHEMA_CONSTRAINT_NAMES.usernameFormat));
+
     await app.close();
   });
 

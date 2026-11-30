@@ -9,8 +9,10 @@ import {
   normalizeNationalCode,
   normalizePassword,
   normalizeReferralCode,
+  normalizeUsername,
   parseBirthDateLocal,
   isBirthDateInFuture,
+  isReservedUsername,
   trimOuterWhitespace,
 } from './enrollments.input-validation.js';
 
@@ -401,6 +403,190 @@ describe('NATIONAL_CODE_PATTERN', () => {
   it('rejects letters and other characters', () => {
     expect(NATIONAL_CODE_PATTERN.test('001122334a')).toBe(false);
     expect(NATIONAL_CODE_PATTERN.test('001122334!')).toBe(false);
+  });
+});
+
+describe('normalizeUsername', () => {
+  it('accepts a valid lowercase username', () => {
+    expect(normalizeUsername('arash_k')).toBe('arash_k');
+  });
+
+  it('normalizes uppercase to lowercase', () => {
+    expect(normalizeUsername('ARASH_K')).toBe('arash_k');
+    expect(normalizeUsername('ArAsh_K')).toBe('arash_k');
+  });
+
+  it('trims outer whitespace', () => {
+    expect(normalizeUsername('  arash_k  ')).toBe('arash_k');
+  });
+
+  it('rejects consecutive underscores (returns lowercased for schema to reject)', () => {
+    expect(normalizeUsername('user__name')).toBe('user__name');
+    expect(normalizeUsername('user___name')).toBe('user___name');
+  });
+
+  it('rejects reserved names with underscore variations', () => {
+    expect(normalizeUsername('admin')).toBe('admin');
+    expect(normalizeUsername('ADMIN')).toBe('admin');
+    expect(normalizeUsername('AdMiN')).toBe('admin');
+    expect(normalizeUsername('a_d_m_i_n')).toBe('a_d_m_i_n');
+    expect(normalizeUsername('_admin')).toBe('_admin');
+    expect(normalizeUsername('admin_')).toBe('admin_');
+  });
+
+  it('accepts non-reserved names with underscores', () => {
+    expect(normalizeUsername('my_admin')).toBe('my_admin');
+    expect(normalizeUsername('admin123')).toBe('admin123');
+    expect(normalizeUsername('myadmin')).toBe('myadmin');
+  });
+
+  it('rejects invalid charset (returns lowercased for schema to reject)', () => {
+    expect(normalizeUsername('User.Name')).toBe('user.name');
+    expect(normalizeUsername('user-name')).toBe('user-name');
+    expect(normalizeUsername('user name')).toBe('user name');
+    expect(normalizeUsername('user@name')).toBe('user@name');
+    expect(normalizeUsername('用户名')).toBe('用户名');
+  });
+
+  it('rejects length < 3 (returns lowercased for schema to reject)', () => {
+    expect(normalizeUsername('ab')).toBe('ab');
+    expect(normalizeUsername('a')).toBe('a');
+  });
+
+  it('rejects length > 30 (returns lowercased for schema to reject)', () => {
+    expect(normalizeUsername('a'.repeat(31))).toBe('a'.repeat(31));
+  });
+
+  it('accepts exact length boundaries', () => {
+    expect(normalizeUsername('a'.repeat(3))).toBe('a'.repeat(3));
+    expect(normalizeUsername('a'.repeat(30))).toBe('a'.repeat(30));
+  });
+
+  it('is idempotent on valid input', () => {
+    const once = normalizeUsername('arash_k');
+    expect(normalizeUsername(once)).toBe(once);
+  });
+
+  it('is idempotent on invalid input', () => {
+    const once = normalizeUsername('User.Name');
+    expect(normalizeUsername(once)).toBe(once);
+  });
+
+  it('handles non-string input gracefully (returns unchanged)', () => {
+    expect(normalizeUsername(123 as unknown as string)).toBe(123);
+    expect(normalizeUsername(null as unknown as string)).toBe(null);
+    expect(normalizeUsername(undefined as unknown as string)).toBe(undefined);
+  });
+});
+
+describe('isReservedUsername', () => {
+  it('returns true for exact reserved names', () => {
+    expect(isReservedUsername('admin')).toBe(true);
+    expect(isReservedUsername('ADMIN')).toBe(true);
+    expect(isReservedUsername('AdMiN')).toBe(true);
+  });
+
+  it('returns true for underscore variations of reserved names', () => {
+    expect(isReservedUsername('a_d_m_i_n')).toBe(true);
+    expect(isReservedUsername('_admin')).toBe(true);
+    expect(isReservedUsername('admin_')).toBe(true);
+    expect(isReservedUsername('AD_MIN')).toBe(true);
+    expect(isReservedUsername('s_u_p_e_r_a_d_m_i_n')).toBe(true);
+  });
+
+  it('returns false for non-reserved names', () => {
+    expect(isReservedUsername('myadmin')).toBe(false);
+    expect(isReservedUsername('admin123')).toBe(false);
+    expect(isReservedUsername('my_admin')).toBe(false);
+    expect(isReservedUsername('arash_k')).toBe(false);
+    expect(isReservedUsername('super_user')).toBe(false);
+  });
+
+  it('returns false for empty string', () => {
+    expect(isReservedUsername('')).toBe(false);
+  });
+
+  it('returns false for non-string input', () => {
+    expect(isReservedUsername(123 as unknown as string)).toBe(false);
+    expect(isReservedUsername(null as unknown as string)).toBe(false);
+    expect(isReservedUsername(undefined as unknown as string)).toBe(false);
+  });
+});
+
+describe('normalizePassword', () => {
+  it('accepts valid ASCII password', () => {
+    expect(normalizePassword('ValidPass123')).toBe('ValidPass123');
+  });
+
+  it('accepts password with Unicode letters', () => {
+    expect(normalizePassword('رمزعبور123')).toBe('رمزعبور123');
+  });
+
+  it('accepts password with Unicode digits', () => {
+    expect(normalizePassword('Pass۱۲۳۴')).toBe('Pass۱۲۳۴');
+  });
+
+  it('accepts internal ASCII spaces', () => {
+    expect(normalizePassword('my pass 123')).toBe('my pass 123');
+  });
+
+  it('accepts ASCII punctuation and symbols', () => {
+    expect(normalizePassword('P@ss!#$%')).toBe('P@ss!#$%');
+  });
+
+  it('trims outer whitespace', () => {
+    expect(normalizePassword('  ValidPass123  ')).toBe('ValidPass123');
+  });
+
+  it('rejects < 8 code points (returns value for schema to reject)', () => {
+    expect(normalizePassword('short')).toBe('short');
+  });
+
+  it('rejects > 128 code points (returns value for schema to reject)', () => {
+    expect(normalizePassword('A'.repeat(129))).toBe('A'.repeat(129));
+  });
+
+  it('accepts exactly 8 code points', () => {
+    expect(normalizePassword('Abcdef12')).toBe('Abcdef12');
+  });
+
+  it('accepts exactly 128 code points', () => {
+    expect(normalizePassword('A'.repeat(128))).toBe('A'.repeat(128));
+  });
+
+  it('rejects emoji (returns value for schema to reject)', () => {
+    expect(normalizePassword('Pass😀')).toBe('Pass😀');
+  });
+
+  it('rejects combining marks (returns value for schema to reject)', () => {
+    expect(normalizePassword('P\u0301ass123')).toBe('P\u0301ass123');
+  });
+
+  it('rejects zero-width characters (returns value for schema to reject)', () => {
+    expect(normalizePassword('Pas\u200Css123')).toBe('Pas\u200Css123');
+  });
+
+  it('rejects control characters (returns value for schema to reject)', () => {
+    expect(normalizePassword('Pass\u0000')).toBe('Pass\u0000');
+  });
+
+  it('rejects line breaks internally (returns value for schema to reject)', () => {
+    expect(normalizePassword('Pass\n123')).toBe('Pass\n123');
+  });
+
+  it('rejects non-ASCII symbols outside categories (returns value for schema to reject)', () => {
+    expect(normalizePassword('Pass★')).toBe('Pass★');
+  });
+
+  it('does not perform Unicode normalization', () => {
+    const composed = 'é'; // U+00E9
+    const decomposed = 'e\u0301'; // e + combining acute
+    expect(normalizePassword('Pass' + composed + '123')).toBe('Pass' + composed + '123');
+    expect(normalizePassword('Pass' + decomposed + '123')).toBe('Pass' + decomposed + '123');
+  });
+
+  it('preserves case', () => {
+    expect(normalizePassword('PaSsWoRd')).toBe('PaSsWoRd');
   });
 });
 
