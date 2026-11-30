@@ -1,6 +1,6 @@
 # Current Development State
 
-Snapshot of what exists in the repository. Last verified: 2026-11-24.
+Snapshot of what exists in the repository. Last verified: 2026-12-01.
 Legend: **Implemented** / **Partial** / **Planned** / **Unknown**.
 
 ## Maturity
@@ -347,6 +347,19 @@ its shared entity base plus the first feature entity (`Enrollment`, table
   measured after canonicalization. Only the canonical value is persisted; the
   database CHECKs are unchanged. Validation messages are bilingual:
   "The provided first name is invalid." / «نام واردشده معتبر نیست.»
+- Feature module `enrollments` (Phase 2 of the Validation Refactor — national
+  code canonicalization, ADR-049, `prompts/_069-enrollment-validation-refactor.md`):
+  `POST /api/v1/enrollments/:publicId/step/national-code` now canonicalizes
+  `nationalCode` before validation through the pure normalizer
+  `normalizeNationalCode` in `enrollments.input-validation.ts` — outer
+  Unicode-whitespace trim, Persian (۰-۹) and Arabic-Indic (٠-٩) digits mapped
+  to ASCII, exactly 10 ASCII digits enforced by `NATIONAL_CODE_PATTERN`, and
+  Iranian mod-11 checksum verified (`nationalCodeChecksumValid`). Only the
+  canonical 10-digit ASCII form is accepted. Validation errors use one generic
+  bilingual message: "The provided national code is invalid." /
+  «کد ملی واردشده معتبر نیست.» No repeated-digit blacklist. Database CHECK
+  `national_code ~ '^[0-9]{10}$'` and partial unique index (active enrollments)
+  are unchanged.
 - Feature module `enrollments` (Phase 6 — progress endpoint):
   `GET /api/v1/enrollments/:publicId/progress` — retrieves current enrollment
   progress. Requires valid enrollment access token with `enrollment:progress`
@@ -439,7 +452,7 @@ its shared entity base plus the first feature entity (`Enrollment`, table
   parameter and the bodyless `304` only for decorator-marked JSON-success
   GET operations (`x-conditional-get`); proxy trust is optionally narrowed
   by `TRUST_PROXY_PROXIES` (see the env table in `apps/api/ONBOARDING.md`).
-- Tests: Vitest unit (55 files / 528 tests), e2e (17 files / 115 tests), Redis
+- Tests: Vitest unit (56 files / 620 tests), e2e (18 files / 123 tests), Redis
   integration (6 files / 89 tests via `pnpm test:redis`), database
   integration (6 files / 53 tests via `pnpm test:db`,
   ADR-027/029/030/031/033/034/036/041/042 — `base-entity.db-spec.ts`,
@@ -480,7 +493,7 @@ its shared entity base plus the first feature entity (`Enrollment`, table
   (`@vitest/coverage-v8`, text/html/lcov reports under `apps/api/coverage/`;
   measured baseline ≈ 75% statements). Future workspaces join the pipeline
   by exposing the conventional `test`/`test:coverage` scripts. All four tiers
-  verified 2026-11-22 (unit 528/528, database 53/53, e2e 115/115,
+  verified 2026-12-01 (unit 620/620, database 53/53, e2e 123/123,
   Redis 89/89); integration-tier runs through the new
   orchestration and the pre-push failure proof are pending per
   `prompts/_052-*.md` (registry outage).
@@ -643,6 +656,6 @@ Per-app commands are listed in each `apps/<app>/ONBOARDING.md`.
 
 All ADRs live in [DECISIONS.md](../DECISIONS.md). Status as of this snapshot:
 
-- **Accepted:** ADR-001 (Turborepo), ADR-002 (Fastify — superseded by ADR-032), ADR-003 (SWC), ADR-004 (@nestjs/config + Zod), ADR-005 (URI versioning), ADR-006 (1 MiB body limit), ADR-007 (`api` prefix), ADR-008/009 (Pino / nestjs-pino), ADR-010 (UUIDv4 request IDs), ADR-011 (envelope exclusions), ADR-012 (ioredis without a wrapper), ADR-013 (Redis module architecture), ADR-014 (Swagger/OpenAPI, development-only), ADR-015 (Global HTTP rate limiting with Redis-backed @nestjs/throttler), ADR-016 (Testcontainers for integration and e2e testing), ADR-017 (OTP verification attempt lockout for enrollment security), ADR-018 (HMAC-SHA-256 digest storage for enrollment OTPs), ADR-019 (OTP verification hardening — conditional attempt counting and challenge identity), ADR-020 (development Redis service migrated to Redis Stack with bundled Redis Insight), ADR-021 (bilingual internationalization en/fa via the official @nestjs/i18n), ADR-022 (centralized logging with Grafana Alloy, Loki, and Grafana), ADR-023 (project-level multi-agent development workflow for ZCode + Claude Code), ADR-024 (MockServer for development-time resilience testing), ADR-025 (managing the e2e Redis with Testcontainers — one shared container per run), ADR-026 (memory-based load shedding and health-aware readiness), ADR-027 (Use MikroORM v7 with PostgreSQL for Persistence), ADR-028 (pgAdmin 4 as the development-only PostgreSQL web UI), ADR-029 (Shared MikroORM BaseEntity with Actor Audit Context and Native Optimistic Locking), ADR-030 (UTC-First TIMESTAMPTZ Storage Policy), ADR-031 (Use nestjs-cls for the Application Actor Context), ADR-032 (Migrate the API HTTP Platform from Fastify to the NestJS NodeAdapter — supersedes ADR-002), ADR-033 (Immutable Migration Policy and Dedicated Migration Reviewer), ADR-034 (Database Connection Lifecycle Logging via the pg Pool), ADR-035 (Centralized Monorepo Test Orchestration, Parallel Execution, and Vitest Coverage via Turborepo), ADR-036 (Bounded, Coalesced Database Health Probes and Explicit PostgreSQL Pool Configuration), ADR-037 (Bounded Redis Commands, Black-Hole Recovery, and Coalesced Redis Health Probes), ADR-038 (Opt-In Conditional GET with RFC 9110 If-None-Match, Hardened ETag Generation, and a 304-Aware Response Envelope), ADR-039 (Redis-Backed Idempotency for the Enrollment Challenge with a Deferred Rate-Limit Enforcement Layer), ADR-040 (PostgreSQL 18 Upgrade for Native UUIDv7 Generation), ADR-041 (Enrollment Core Data Model — Canonical Phone Storage, the One-Active-Per-Phone Invariant, and a Database-Native UUIDv7 Public Identifier), ADR-042 (Enrollment Step Data Model — Canonical Identity Columns, Uniqueness with Expired Release, and Type Contracts), **ADR-043 (Adopt Argon2id for Password Hashing), ADR-044 (Choose node-argon2 Instead of Node.js Native Argon2), ADR-045 (Opaque Enrollment Access Tokens Instead of JWT), ADR-046 (No Logout Endpoint for the Initial Enrollment Flow), ADR-047 (Multiple Active Enrollment Tokens With a Five-Session Limit), ADR-048 (Enrollment Access Context Using AsyncLocalStorage / CLS).**
+- **Accepted:** ADR-001 (Turborepo), ADR-002 (Fastify — superseded by ADR-032), ADR-003 (SWC), ADR-004 (@nestjs/config + Zod), ADR-005 (URI versioning), ADR-006 (1 MiB body limit), ADR-007 (`api` prefix), ADR-008/009 (Pino / nestjs-pino), ADR-010 (UUIDv4 request IDs), ADR-011 (envelope exclusions), ADR-012 (ioredis without a wrapper), ADR-013 (Redis module architecture), ADR-014 (Swagger/OpenAPI, development-only), ADR-015 (Global HTTP rate limiting with Redis-backed @nestjs/throttler), ADR-016 (Testcontainers for integration and e2e testing), ADR-017 (OTP verification attempt lockout for enrollment security), ADR-018 (HMAC-SHA-256 digest storage for enrollment OTPs), ADR-019 (OTP verification hardening — conditional attempt counting and challenge identity), ADR-020 (development Redis service migrated to Redis Stack with bundled Redis Insight), ADR-021 (bilingual internationalization en/fa via the official @nestjs/i18n), ADR-022 (centralized logging with Grafana Alloy, Loki, and Grafana), ADR-023 (project-level multi-agent development workflow for ZCode + Claude Code), ADR-024 (MockServer for development-time resilience testing), ADR-025 (managing the e2e Redis with Testcontainers — one shared container per run), ADR-026 (memory-based load shedding and health-aware readiness), ADR-027 (Use MikroORM v7 with PostgreSQL for Persistence), ADR-028 (pgAdmin 4 as the development-only PostgreSQL web UI), ADR-029 (Shared MikroORM BaseEntity with Actor Audit Context and Native Optimistic Locking), ADR-030 (UTC-First TIMESTAMPTZ Storage Policy), ADR-031 (Use nestjs-cls for the Application Actor Context), ADR-032 (Migrate the API HTTP Platform from Fastify to the NestJS NodeAdapter — supersedes ADR-002), ADR-033 (Immutable Migration Policy and Dedicated Migration Reviewer), ADR-034 (Database Connection Lifecycle Logging via the pg Pool), ADR-035 (Centralized Monorepo Test Orchestration, Parallel Execution, and Vitest Coverage via Turborepo), ADR-036 (Bounded, Coalesced Database Health Probes and Explicit PostgreSQL Pool Configuration), ADR-037 (Bounded Redis Commands, Black-Hole Recovery, and Coalesced Redis Health Probes), ADR-038 (Opt-In Conditional GET with RFC 9110 If-None-Match, Hardened ETag Generation, and a 304-Aware Response Envelope), ADR-039 (Redis-Backed Idempotency for the Enrollment Challenge with a Deferred Rate-Limit Enforcement Layer), ADR-040 (PostgreSQL 18 Upgrade for Native UUIDv7 Generation), ADR-041 (Enrollment Core Data Model — Canonical Phone Storage, the One-Active-Per-Phone Invariant, and a Database-Native UUIDv7 Public Identifier), ADR-042 (Enrollment Step Data Model — Canonical Identity Columns, Uniqueness with Expired Release, and Type Contracts), **ADR-043 (Adopt Argon2id for Password Hashing), ADR-044 (Choose node-argon2 Instead of Node.js Native Argon2), ADR-045 (Opaque Enrollment Access Tokens Instead of JWT), ADR-046 (No Logout Endpoint for the Initial Enrollment Flow), ADR-047 (Multiple Active Enrollment Tokens With a Five-Session Limit), ADR-048 (Enrollment Access Context Using AsyncLocalStorage / CLS), ADR-049 (Enrollment Full Name & National Code Canonicalization — Pure Normalizer Before Validation).**
 
 All architectural decisions are accepted and implemented. Do not build on rejected alternatives (e.g. do not introduce header versioning or a second logger).

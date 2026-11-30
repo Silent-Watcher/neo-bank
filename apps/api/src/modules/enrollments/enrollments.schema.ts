@@ -2,13 +2,15 @@ import { i18nIssueMessage } from '@nestjs/i18n';
 import { z } from 'zod';
 
 import {
-  ENROLLMENT_NATIONAL_CODE_FORMAT,
   ENROLLMENT_STEP_FIELD_MAX_LENGTHS,
   ENROLLMENT_USERNAME_FORMAT,
 } from '#modules/enrollments/enrollments.enums.js';
 import {
   FULL_NAME_PATTERN,
+  NATIONAL_CODE_PATTERN,
   normalizeFullName,
+  normalizeNationalCode,
+  nationalCodeChecksumValid,
 } from '#modules/enrollments/enrollments.input-validation.js';
 
 import { toJsonSchemaObject, successEnvelopeSchema } from '#swagger/openapi.schemas.js';
@@ -62,15 +64,29 @@ export const verifyRequestSchema = z
 export type VerifyRequestBody = z.infer<typeof verifyRequestSchema>;
 
 // Derive the Zod regex from the single-source format constants (DEFERRED _061 #1).
-const nationalCodePattern = new RegExp(ENROLLMENT_NATIONAL_CODE_FORMAT);
 const usernamePattern = new RegExp(ENROLLMENT_USERNAME_FORMAT);
 
-// National Code: 10 digits (Iranian national code with checksum algorithm deferred).
+// National Code: canonicalized (Persian/Arabic-Indic digits → ASCII, outer trim,
+// exactly 10 ASCII digits, Iranian mod-11 checksum). One generic message.
+// A single superRefine emits at most one issue so structural and checksum
+// failures are indistinguishable.
+const canonicalNationalCodeSchema = z
+  .string()
+  .transform(normalizeNationalCode)
+  .pipe(
+    z.string().superRefine((value, ctx) => {
+      if (!NATIONAL_CODE_PATTERN.test(value) || !nationalCodeChecksumValid(value)) {
+        ctx.addIssue({
+          code: 'custom',
+          message: i18nIssueMessage('validation.nationalCode'),
+        });
+      }
+    }),
+  );
+
 export const nationalCodeStepSchema = z
   .object({
-    nationalCode: z
-      .string()
-      .regex(nationalCodePattern, i18nIssueMessage('validation.nationalCode')),
+    nationalCode: canonicalNationalCodeSchema,
   })
   .strict();
 export type NationalCodeStepBody = z.infer<typeof nationalCodeStepSchema>;

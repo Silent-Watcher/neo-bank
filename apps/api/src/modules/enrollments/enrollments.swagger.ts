@@ -145,7 +145,7 @@ export function SwaggerSubmitNationalCode() {
     ApiOperation({
       summary: 'Submit national code step',
       description:
-        'Submits the Iranian national code (10 digits). This is the first step of the enrollment form. On success the enrollment advances to FULL_NAME and status becomes IN_PROGRESS. Requires a valid enrollment access token with the `enrollment:advance` scope.',
+        'Submits the Iranian national code. The value is canonicalized before validation: Persian (۰-۹) and Arabic-Indic (٠-٩) digits are mapped to ASCII, outer whitespace is trimmed, and the 10-digit mod-11 checksum is verified. Only the canonical 10-digit ASCII form is accepted; a single generic error is returned for any structural or checksum failure. On success the enrollment advances to FULL_NAME and status becomes IN_PROGRESS. Requires a valid enrollment access token with the `enrollment:advance` scope.',
     }),
     ApiParam({
       name: 'publicId',
@@ -155,7 +155,8 @@ export function SwaggerSubmitNationalCode() {
     }),
     ApiBody({
       schema: nationalCodeStepJsonSchema,
-      description: 'National code in the validated 10-digit format.',
+      description:
+        'National code in canonical 10-digit ASCII form. Persian/Arabic-Indic digits and outer whitespace are normalized before validation. Example: { "nationalCode": "۰۰۱۱۲۲۳۳۴۰" } → "0011223340"',
     }),
     ApiOkResponse({
       description: 'Step submitted successfully; enrollment advanced to FULL_NAME.',

@@ -1,7 +1,7 @@
 {
   "phoneNumber": "Phone number must be an Iranian mobile number in the format 09XXXXXXXXX.",
   "otp": "OTP must be a six-digit numeric string.",
-  "nationalCode": "National code must be a 10-digit numeric string.",
+  "nationalCode": "The provided national code is invalid.",
   "firstName": "The provided first name is invalid.",
   "lastName": "The provided last name is invalid.",
   "birthDate": "Birth date must be a valid date in YYYY-MM-DD format.",

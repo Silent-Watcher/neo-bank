@@ -340,6 +340,145 @@ describe('fullNameStepSchema', () => {
   });
 });
 
+describe('nationalCodeStepSchema', () => {
+  // Valid checksum examples: 1111111111, 0011223340, 1234567891
+
+  it('accepts a valid ASCII national code with correct checksum', () => {
+    // Arrange
+    const input = { nationalCode: '1111111111' };
+
+    // Act
+    const result = parseValid(nationalCodeStepSchema, input);
+
+    // Assert
+    expect(result).toEqual(input);
+  });
+
+  it('accepts valid Persian digits (mapped to ASCII)', () => {
+    // Arrange & Act
+    const result = parseValid(nationalCodeStepSchema, { nationalCode: '۱۱۱۱۱۱۱۱۱۱' });
+
+    // Assert — mapped to ASCII
+    expect(result).toEqual({ nationalCode: '1111111111' });
+  });
+
+  it('accepts valid Arabic-Indic digits (mapped to ASCII)', () => {
+    // Arrange & Act
+    const result = parseValid(nationalCodeStepSchema, { nationalCode: '١١١١١١١١١١' });
+
+    // Assert — mapped to ASCII
+    expect(result).toEqual({ nationalCode: '1111111111' });
+  });
+
+  it('accepts mixed supported digit sets', () => {
+    // Arrange & Act
+    const result = parseValid(nationalCodeStepSchema, { nationalCode: '۱۱11۱۱۱۱۱۱' });
+
+    // Assert
+    expect(result).toEqual({ nationalCode: '1111111111' });
+  });
+
+  it('preserves leading zeros after normalization', () => {
+    // Arrange & Act
+    const result = parseValid(nationalCodeStepSchema, { nationalCode: '۰۰۱۱۲۲۳۳۴۰' });
+
+    // Assert
+    expect(result).toEqual({ nationalCode: '0011223340' });
+  });
+
+  it('trims outer whitespace before normalization', () => {
+    // Arrange & Act
+    const result = parseValid(nationalCodeStepSchema, { nationalCode: '  0011223340  ' });
+
+    // Assert
+    expect(result).toEqual({ nationalCode: '0011223340' });
+  });
+
+  it('rejects incorrect length', () => {
+    // Arrange + Act + Assert
+    expect(parseIssues(nationalCodeStepSchema, { nationalCode: '123456789' })).toHaveLength(1);
+    expect(parseIssues(nationalCodeStepSchema, { nationalCode: '12345678901' })).toHaveLength(1);
+  });
+
+  it('rejects incorrect check digit with the generic message', () => {
+    // Arrange — 0011223340 is valid (check=0), so 0011223341 is invalid
+    const input = { nationalCode: '0011223341' };
+
+    // Act
+    const issues = parseIssues(nationalCodeStepSchema, input);
+
+    // Assert
+    expect(issues).toHaveLength(1);
+    expect(issues[0]).toContain('validation.nationalCode');
+  });
+
+  it('rejects internal whitespace', () => {
+    // Arrange & Act
+    const issues = parseIssues(nationalCodeStepSchema, { nationalCode: '001 1223344' });
+
+    // Assert
+    expect(issues).toHaveLength(1);
+    expect(issues[0]).toContain('validation.nationalCode');
+  });
+
+  it('rejects internal tab and newline', () => {
+    // Arrange + Act + Assert
+    expect(parseIssues(nationalCodeStepSchema, { nationalCode: '001\t1223344' })).toHaveLength(1);
+    expect(parseIssues(nationalCodeStepSchema, { nationalCode: '001\n1223344' })).toHaveLength(1);
+  });
+
+  it('rejects unsupported Unicode digits (e.g., Bengali)', () => {
+    // Arrange & Act
+    const issues = parseIssues(nationalCodeStepSchema, { nationalCode: '০১২৩৪৫৬৭৮৯' });
+
+    // Assert
+    expect(issues).toHaveLength(1);
+    expect(issues[0]).toContain('validation.nationalCode');
+  });
+
+  it('rejects hyphens and separators', () => {
+    // Arrange + Act + Assert
+    expect(parseIssues(nationalCodeStepSchema, { nationalCode: '001-122-3344' })).toHaveLength(1);
+    expect(parseIssues(nationalCodeStepSchema, { nationalCode: '001–122—3344' })).toHaveLength(1);
+  });
+
+  it('rejects empty and whitespace-only', () => {
+    // Arrange + Act + Assert
+    expect(parseIssues(nationalCodeStepSchema, { nationalCode: '' })).toHaveLength(1);
+    expect(parseIssues(nationalCodeStepSchema, { nationalCode: '   ' })).toHaveLength(1);
+  });
+
+  it('accepts all ten uniform digits (no blacklist)', () => {
+    // 1111111111: sum=54, 54%11=10, check=1, last=1 -> VALID
+    // 2222222222: sum=2*54=108, 108%11=9, 11-9=2, last=2 -> VALID
+    expect(parseValid(nationalCodeStepSchema, { nationalCode: '1111111111' })).toEqual({
+      nationalCode: '1111111111',
+    });
+    expect(parseValid(nationalCodeStepSchema, { nationalCode: '2222222222' })).toEqual({
+      nationalCode: '2222222222',
+    });
+  });
+
+  it('rejects non-string input (type check happens at Zod level)', () => {
+    // The Zod schema enforces string type before calling the transform
+    expect(() => nationalCodeStepSchema.parse({ nationalCode: 1234567890 as unknown })).toThrow(
+      'expected string',
+    );
+  });
+
+  it('rejects unknown fields', () => {
+    // Arrange
+    const input = { nationalCode: '1111111111', isAdmin: true };
+
+    // Act
+    const issues = parseIssues(nationalCodeStepSchema, input);
+
+    // Assert
+    expect(issues.length).toBeGreaterThanOrEqual(1);
+    expect(issues).toEqual(expect.arrayContaining([expect.stringContaining('isAdmin')]));
+  });
+});
+
 describe('strict object contracts', () => {
   // An eight-character value that satisfies the current PASSWORD rules
   // (letter + digit) without embedding a credential-looking literal.

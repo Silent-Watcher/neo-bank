@@ -224,6 +224,27 @@ matches the authenticated enrollment.
   step not allowed; `410` enrollment expired; `429` per-IP throttle
   (20 requests/120 s).
 
+### POST `/api/v1/enrollments/:publicId/step/national-code`
+
+Submits the Iranian national code (ADR-049). Requires a Bearer enrollment
+access token with the `enrollment:advance` scope and a path `publicId` that
+matches the authenticated enrollment.
+
+- **Request body** (JSON): `{ "nationalCode": "۰۰۱۱۲۲۳۳۴۰" }`
+  - `nationalCode` — string canonicalized before validation by
+    `normalizeNationalCode` (outer Unicode-whitespace trim, Persian (۰-۹)
+    and Arabic-Indic (٠-٩) digits mapped to ASCII, exactly 10 ASCII digits
+    enforced by `NATIONAL_CODE_PATTERN`, and Iranian mod-11 checksum
+    verified). Only the canonical 10-digit ASCII form is accepted. Unknown
+    fields are rejected (strict object).
+- **Response `200`** — envelope, `data`: `{ publicId, status, currentStep,
+  expiresAt }` (advances to `FULL_NAME`).
+- **Errors** — `400` Problem Details with localized validation message
+  ("The provided national code is invalid." / «کد ملی واردشده معتبر نیست.»);
+  `401` missing/invalid token; `403` scope or ownership mismatch; `409`
+  step not allowed; `410` enrollment expired; `429` per-IP throttle
+  (20 requests/120 s).
+
 ### GET `/health`
 
 Liveness probe. Version-neutral, outside the prefix, unthrottled, exempt

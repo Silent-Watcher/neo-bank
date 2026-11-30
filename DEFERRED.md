@@ -399,3 +399,19 @@ Per the "Subagent Findings: Persistence, Derived Rules, and Test Integrity" rule
 **Status**: Open — not implemented.
 **Requirement**: Dynamic occupation management, admin-panel creation/editing, additional categories, lifecycle management.
 **Rationale**: The static approved catalog covers launch; dynamic management needs an admin surface.
+
+### 7. National Code Plaintext PII Encryption (Security — Deferred)
+
+**Origin**: SEC-01 (INFORMATIONAL) from Phase 2 security review — national code stored as plaintext `varchar(10)` in PostgreSQL.
+**Status**: Open — documented as deferred per DEFERRED.md _051.
+**Requirement**: Application-level encryption (deterministic for uniqueness checks) or column-level encryption (pgcrypto) before production.
+**Rationale**: National codes are lifelong identifiers used across Iranian government/banking systems — exposure enables identity theft, credential stuffing on other services, and correlation attacks.
+
+### 8. National Code Trivial Pattern Deny-List (Security — Deferred)
+
+**Origin**: SEC-02 (INFORMATIONAL) from Phase 2 security review — mod-11 checksum mathematically validates all-ten-identical-digit sequences (e.g., `1111111111`, `0000000000`).
+**Status**: Open — design choice documented.
+**Requirement**: Evaluate adding a deny-list for known trivial patterns if business policy requires.
+**Rationale**: An attacker could enumerate or guess trivial codes (`0000000000`, `1111111111`) causing denial-of-service for legitimate holders. Unique constraint on active enrollments mitigates but does not eliminate nuisance.
+
+---

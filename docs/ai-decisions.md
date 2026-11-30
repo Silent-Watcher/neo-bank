@@ -814,3 +814,14 @@ requires developer approval before any ADR is created.
 - **Reversibility:** high — the normalizer is pure and isolated; swapping the
   acceptance strategy later touches only the schema pipe.
 - **ADR Recommendation:** ADR-049 was written and accepted (Phase 1 scope).
+
+### 38. National code canonicalization design (Phase 2, ADR-049, _069, 2026-11-30)
+
+- **Context:** the national code step needed canonicalization (outer Unicode whitespace trim, Persian/Arabic-Indic digits mapped to ASCII, exactly 10 ASCII digits, Iranian mod-11 checksum) with one generic error message for all failures.
+- **Decision:** (1) Pure normalizer `normalizeNationalCode` — outer trim, Persian/Arabic-Indic digit mapping, no throws, preserves internal chars for pattern to reject. (2) Verify against installed Zod 4.6.7 that `regex()` + `superRefine()` compose correctly — structural and checksum failures indistinguishable. (3) `nationalCodeChecksumValid` with early length guard (`digits.length !== 10`). (4) `normalizeNationalCode` type guard (`typeof value !== 'string'` returns value unchanged). (5) Single generic i18n key `validation.nationalCode` for all failures.
+- **Reasoning:** a transform that throws escapes `safeParse` as 500; `superRefine` with `||` short-circuit ensures checksum not evaluated on invalid structure; single issue = single message. The checksum math matches the Iranian standard (weights 10→2, mod 11, check = r<2 ? r : 11-r). No repeated-digit blacklist per ADR-049.
+- **Alternatives considered:** `refine` instead of `superRefine` (rejected — both regex and refine fire, two issues); `String.prototype.trim()` (rejected — strips U+FEFF); throwing from normalizer (rejected — escapes as 500); repeated-digit blacklist (rejected by ADR-049 decision).
+- **Trade-offs:** the normalizer maps digits but passes everything else to the pattern; the checksum is a separate function called from `superRefine`. Two guards added for defensive programming (checksum length, normalize type). Accepted consequence: all 10 uniform national codes (e.g., `1111111111`) pass the checksum and are accepted.
+- **Impact:** `enrollments.input-validation.ts` (+spec), `enrollments.schema.ts` (+spec), `enrollments.swagger.ts`, i18n `validation.json` (en/fa), `DECISIONS.md` (ADR-049 + scope update), `docs/current-state.md`, `docs/api.md`, `DEFERRED.md` (plaintext PII + trivial patterns), `docs/judge-findings.md` (SEC-01/02), `prompts/_069-...md`.
+- **Reversibility:** high — pure functions, isolated; swapping acceptance strategy later touches only the schema pipe.
+- **ADR Recommendation:** ADR-049 was written and accepted (Phase 1+2 scope).

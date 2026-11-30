@@ -2869,7 +2869,7 @@ Rejected: Duplicate infrastructure. `nestjs-cls` already manages the ALS instanc
 
 - **Status:** Accepted
 - **Date:** 2026-11-30
-- **Scope:** Phase 1 of the Enrollment Validation Refactor (full name only; national code, birth date, referral code, username, password, occupation, and video verification remain at their pre-refactor validation).
+- **Scope:** Phase 1 (full name) and Phase 2 (national code digit normalization + mod-11 checksum) of the Enrollment Validation Refactor. Birth date, referral code, username, password, occupation, and video verification remain at their pre-refactor validation.
 
 ### Context
 

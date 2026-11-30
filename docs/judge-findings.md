@@ -3407,3 +3407,32 @@ Scope: Phase 1 of the Enrollment Validation Refactor adding pure full-name canon
 - Code-reviewer verification: `APPROVED_WITH_SUGGESTIONS` → remediated → `APPROVED`.
 - Code-security-analyzer verification: `SECURITY_CHANGES_REQUIRED` → remediated → `SECURITY_APPROVED_WITH_INFORMATIONAL_FINDINGS`.
 - No Critical/High findings remain open. 1 Informational finding (ENR-SEC-022) documented (ZWNJ/confusable letter variants — no exploit path today).
+
+---
+
+## Wave 41 — Enrollment Validation Refactor Phase 2 (national code canonicalization + checksum, ADR-049, code-reviewer + code-security-analyzer, 2026-11-30)
+
+Scope: Phase 2 of the Enrollment Validation Refactor adding pure national code canonicalization (`normalizeNationalCode`, `NATIONAL_CODE_PATTERN`, `nationalCodeChecksumValid`) integrated into the Zod schema, i18n messages, Swagger docs, and tests.
+
+### Security Findings
+
+| Finding | Severity      | Status         | Key Fix                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| ------- | ------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| SEC-01  | Informational | **Documented** | **National Code Stored as Plaintext PII.** The national code (کد ملی) is stored as plaintext `varchar(10)` in PostgreSQL. ADR-049 acknowledges this; retention/backup/encryption decisions remain open in `DEFERRED.md` (_051). No exploit path via API — requires database-level access. Documented in `DEFERRED.md` as deferred work.                                                                                        |
+| SEC-02  | Informational | **Documented** | **Checksum Accepts Trivial Patterns (All-Zero, Uniform Digits).** The mod-11 checksum mathematically validates all-ten-identical-digit sequences (e.g., `1111111111`, `0000000000`). The implementation intentionally imposes no blacklist (ADR-049). No exploit path via API — requires OTP verification + phone possession; unique constraint on active enrollments mitigates. Documented in `DEFERRED.md` as deferred work. |
+
+### Remediation Summary (Code Reviewer + Security Analyzer Gates)
+
+| Finding | Severity   | Status    | Key Fix                                                                                              |
+| ------- | ---------- | --------- | ---------------------------------------------------------------------------------------------------- |
+| CR-01   | WARNING    | **FIXED** | ADR-049 scope line updated to include Phase 2 (national code digit normalization + mod-11 checksum). |
+| CR-02   | SUGGESTION | **FIXED** | `nationalCodeChecksumValid` early length guard added (`if (digits.length !== 10) return false;`).    |
+| CR-03   | SUGGESTION | **FIXED** | `normalizeNationalCode` type guard added (`if (typeof value !== 'string') return value;`).           |
+| CR-13   | WARNING    | **FIXED** | Unit test updated to match new guard behavior (returns non-string unchanged).                        |
+
+### Verification
+
+- All four test tiers pass: unit (620), e2e (123), Redis (89), database (53).
+- Code-reviewer verification: `APPROVED_WITH_SUGGESTIONS` → remediated → `APPROVED`.
+- Code-security-analyzer verification: `SECURITY_CHANGES_REQUIRED` → remediated → `SECURITY_APPROVED_WITH_INFORMATIONAL_FINDINGS`.
+- No Critical/High findings remain open. 2 Informational findings (SEC-01, SEC-02) documented (plaintext PII storage, trivial checksum patterns — both tracked in DEFERRED.md).

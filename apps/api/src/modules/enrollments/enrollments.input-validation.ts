@@ -82,3 +82,74 @@ export function normalizeFullName(value: string): string {
 
   return trimOuterWhitespace(mapped).replace(INTER_WORD_SPACES, ' ');
 }
+
+/**
+ * Persian (Extended Arabic-Indic, U+06F0–U+06F9) and Arabic-Indic
+ * (U+0660–U+0669) digits, mapped to ASCII. Mixed digit sets in one input are
+ * allowed; every other Unicode digit set is left untouched so the piped
+ * pattern rejects it.
+ */
+const DIGIT_MAP = new Map<string, string>([
+  ['\u06F0', '0'],
+  ['\u06F1', '1'],
+  ['\u06F2', '2'],
+  ['\u06F3', '3'],
+  ['\u06F4', '4'],
+  ['\u06F5', '5'],
+  ['\u06F6', '6'],
+  ['\u06F7', '7'],
+  ['\u06F8', '8'],
+  ['\u06F9', '9'],
+  ['\u0660', '0'],
+  ['\u0661', '1'],
+  ['\u0662', '2'],
+  ['\u0663', '3'],
+  ['\u0664', '4'],
+  ['\u0665', '5'],
+  ['\u0666', '6'],
+  ['\u0667', '7'],
+  ['\u0668', '8'],
+  ['\u0669', '9'],
+]);
+const DIGIT_SOURCES = new RegExp([...DIGIT_MAP.keys()].join('|'), 'gu');
+
+/** ASCII digit class for the post-normalization pattern. */
+const ASCII_DIGITS = '[0-9]';
+
+/**
+ * Exactly ten ASCII digits — the only shape accepted for a national code.
+ * Leading zeros are significant and preserved.
+ */
+export const NATIONAL_CODE_PATTERN = new RegExp(`^${ASCII_DIGITS}{10}$`, 'u');
+
+/**
+ * Maps a national code onto its canonical 10-ASCII-digit form: outer
+ * Unicode-whitespace trim, Persian/Arabic-Indic digits folded to ASCII.
+ * Never throws and never rejects — anything the pattern does not accept
+ * passes through for `NATIONAL_CODE_PATTERN` to reject.
+ * Non-string input is rejected by the Zod schema before this transform;
+ * here we defensively return the input unchanged so the pattern rejects it.
+ */
+export function normalizeNationalCode(value: string): string {
+  if (typeof value !== 'string') return value;
+  return trimOuterWhitespace(value).replace(
+    DIGIT_SOURCES,
+    (digit) => DIGIT_MAP.get(digit) ?? digit,
+  );
+}
+
+/**
+ * The Iranian national-code checksum: weights 10 down to 2 on the first nine
+ * digits, sum mod 11; a remainder below 2 must equal the last digit, otherwise
+ * 11 minus the remainder. Returns `true` when the check digit matches.
+ */
+export function nationalCodeChecksumValid(digits: string): boolean {
+  if (digits.length !== 10) return false;
+  let sum = 0;
+  for (let i = 0; i < 9; i++) {
+    sum += (digits.charCodeAt(i) - 48) * (10 - i);
+  }
+  const remainder = sum % 11;
+  const expected = remainder < 2 ? remainder : 11 - remainder;
+  return digits.charCodeAt(9) - 48 === expected;
+}
