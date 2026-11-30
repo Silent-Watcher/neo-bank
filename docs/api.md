@@ -203,6 +203,27 @@ the stored code is consumed.
   (default 900 s / 15 min). The lockout cannot be bypassed by requesting a
   new OTP. Verification without a live challenge creates no attempt state.
 
+### POST `/api/v1/enrollments/:publicId/step/full-name`
+
+Submits the customer's full name (ADR-049). Requires a Bearer enrollment
+access token with the `enrollment:advance` scope and a path `publicId` that
+matches the authenticated enrollment.
+
+- **Request body** (JSON): `{ "firstName": "علی", "lastName": "نظری" }`
+  - `firstName`, `lastName` — strings canonicalized before validation by
+    `normalizeFullName` (NFC, Arabic→Persian letter map, harakat removal,
+    whitespace trim/collapse). Accepted only if the canonical form matches
+    the 34-letter allowlist (Persian alphabet + ة + ى; ZWNJ only between
+    letters) and is at most 50 code points. Unknown fields are rejected
+    (strict object).
+- **Response `200`** — envelope, `data`: `{ publicId, status, currentStep,
+  expiresAt }` (advances to `BIRTH_DATE`).
+- **Errors** — `400` Problem Details with localized validation message
+  ("The provided first name is invalid." / «نام واردشده معتبر نیست.»);
+  `401` missing/invalid token; `403` scope or ownership mismatch; `409`
+  step not allowed; `410` enrollment expired; `429` per-IP throttle
+  (20 requests/120 s).
+
 ### GET `/health`
 
 Liveness probe. Version-neutral, outside the prefix, unthrottled, exempt

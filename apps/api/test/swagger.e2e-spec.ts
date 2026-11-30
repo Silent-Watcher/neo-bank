@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { setupSwagger, SWAGGER_DOCS_PATH } from '#swagger/swagger.setup.js';
 import { ContractController } from './contract.controller.js';
 import { createE2eTestApp } from './create-test-app.js';
+import { FULL_NAME_PATTERN } from '#modules/enrollments/enrollments.input-validation.js';
 
 // e2e runs with APP_ENV=test, where bootstrap registers no Swagger routes:
 // that is the environment-isolation behavior. The development behavior is
@@ -115,6 +116,58 @@ describe('Swagger (e2e)', () => {
       challenge.responses['400'].content[Object.keys(challenge.responses['400'].content)[0]].schema;
     expect(badRequestSchema.properties.code).toBeDefined();
     expect(badRequestSchema.properties.requestId).toBeDefined();
+    await app.close();
+  });
+
+  it('documents the full-name step canonicalization contract from the Zod schema', async () => {
+    // Arrange
+    const app = await createE2eTestApp((devApp) => setupSwagger(devApp));
+
+    // Act
+    const json = await request(app.getHttpServer()).get(`/${SWAGGER_DOCS_PATH}/json`);
+    const step = json.body.paths['/api/v1/enrollments/{publicId}/step/full-name'].post;
+
+    // Assert — request body schema derived from the Zod schema; firstName/lastName
+    // carry the canonicalization pattern (Arabic→Persian letters, ZWNJ rules,
+    // whitespace collapse) and the 50-code-point maxLength, both measured
+    // post-canonicalization. The Bearer token is required via the
+    // operation-level security requirement (EnrollmentToken).
+    const requestBody = step.requestBody.content['application/json'].schema;
+    expect(requestBody.type).toBe('object');
+    expect(requestBody.required).toEqual(['firstName', 'lastName']);
+    expect(requestBody.properties.firstName).toMatchObject({
+      type: 'string',
+      pattern: FULL_NAME_PATTERN.source,
+      maxLength: 50,
+    });
+    expect(requestBody.properties.lastName).toMatchObject({
+      type: 'string',
+      pattern: FULL_NAME_PATTERN.source,
+      maxLength: 50,
+    });
+
+    // Auth is required via operation-level security requirement (EnrollmentToken)
+    expect(step.security).toBeDefined();
+    expect(step.security).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ EnrollmentToken: expect.arrayContaining([]) }),
+      ]),
+    );
+
+    // Path parameter publicId
+    const publicIdParameter = (step.parameters ?? []).find(
+      (parameter: { in?: string; name?: string }) =>
+        parameter.in === 'path' && parameter.name === 'publicId',
+    );
+    expect(publicIdParameter).toMatchObject({ required: true });
+
+    // Error responses
+    expect(step.responses['400'].description).toContain('Problem Details');
+    expect(step.responses['401']).toBeDefined();
+    expect(step.responses['403']).toBeDefined();
+    expect(step.responses['409']).toBeDefined();
+    expect(step.responses['410']).toBeDefined();
+    expect(step.responses['429']).toBeDefined();
     await app.close();
   });
 

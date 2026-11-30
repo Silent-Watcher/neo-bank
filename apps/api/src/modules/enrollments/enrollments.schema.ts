@@ -6,6 +6,10 @@ import {
   ENROLLMENT_STEP_FIELD_MAX_LENGTHS,
   ENROLLMENT_USERNAME_FORMAT,
 } from '#modules/enrollments/enrollments.enums.js';
+import {
+  FULL_NAME_PATTERN,
+  normalizeFullName,
+} from '#modules/enrollments/enrollments.input-validation.js';
 
 import { toJsonSchemaObject, successEnvelopeSchema } from '#swagger/openapi.schemas.js';
 
@@ -71,15 +75,27 @@ export const nationalCodeStepSchema = z
   .strict();
 export type NationalCodeStepBody = z.infer<typeof nationalCodeStepSchema>;
 
-// Full Name: firstName + lastName (each max 50 chars).
+// Full Name: firstName + lastName. The normalizer maps accepted spellings onto
+// one canonical form and the piped checks decide acceptance on that form
+// (ADR-049), so a rejection is an ordinary translatable issue.
+const canonicalNameSchema = (maxLength: number, message: string, example: string) =>
+  z
+    .string()
+    .transform(normalizeFullName)
+    .pipe(z.string().regex(FULL_NAME_PATTERN, message).max(maxLength, message).meta({ example }));
+
 export const fullNameStepSchema = z
   .object({
-    firstName: z
-      .string()
-      .max(ENROLLMENT_STEP_FIELD_MAX_LENGTHS.firstName, i18nIssueMessage('validation.firstName')),
-    lastName: z
-      .string()
-      .max(ENROLLMENT_STEP_FIELD_MAX_LENGTHS.lastName, i18nIssueMessage('validation.lastName')),
+    firstName: canonicalNameSchema(
+      ENROLLMENT_STEP_FIELD_MAX_LENGTHS.firstName,
+      i18nIssueMessage('validation.firstName'),
+      '\u0639\u0644\u06CC', // علی
+    ),
+    lastName: canonicalNameSchema(
+      ENROLLMENT_STEP_FIELD_MAX_LENGTHS.lastName,
+      i18nIssueMessage('validation.lastName'),
+      '\u0646\u0638\u0631\u06CC', // نظری
+    ),
   })
   .strict();
 export type FullNameStepBody = z.infer<typeof fullNameStepSchema>;

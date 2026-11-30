@@ -218,7 +218,8 @@ export function SwaggerSubmitFullName() {
     }),
     ApiBody({
       schema: fullNameStepJsonSchema,
-      description: 'First name and last name (each max 50 characters).',
+      description:
+        'First and last name in Persian letters. Values are canonicalized before validation (Arabic spellings map to their Persian letters, diacritics are removed, whitespace is collapsed), so the schema pattern describes the stored form.',
     }),
     ApiOkResponse({
       description: 'Step submitted successfully; enrollment advanced to BIRTH_DATE.',

@@ -3369,3 +3369,41 @@ Scope: Complete remediation of all 21 findings from `ENROLLMENTS_SECURITY_AUDIT_
 - Code-reviewer verification: `APPROVED_WITH_SUGGESTIONS` → remediated → `APPROVED`.
 - Code-security-analyzer verification: `SECURITY_CHANGES_REQUIRED` → remediated → `SECURITY_APPROVED_WITH_INFORMATIONAL_FINDINGS`.
 - No Critical/High findings remain open. 3 Informational findings accepted (ENR-SEC-018/019/020/021 documented, not code-fixed).
+
+---
+
+## Wave 40 — Enrollment Validation Refactor Phase 1 (full-name canonicalization, ADR-049, code-reviewer + code-security-analyzer, 2026-11-30)
+
+Scope: Phase 1 of the Enrollment Validation Refactor adding pure full-name canonicalization (`normalizeFullName`, `FULL_NAME_PATTERN`, `trimOuterWhitespace`) integrated into the Zod schemas, i18n messages, Swagger docs, and e2e tests.
+
+### Security Findings
+
+| Finding     | Severity      | Status         | Key Fix                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| ----------- | ------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| ENR-SEC-022 | Informational | **Documented** | **ZWNJ and confusable-letter variants accepted into stored names.** The `FULL_NAME_PATTERN` permits U+200C (ZWNJ) between letters, and the allowlist includes visually confusable pairs `ى`/`ی` (U+0649/U+06CC) and `ة`/`ه` (U+0629/U+0647). An attacker could register a name with ZWNJ or confusable substitutions that is byte-distinct from an existing name but renders identically (or near-identically). No downstream name-matching, screening, or display consumer exists today, so no exploit path exists. This is a hardening observation: any future name-matching/screening feature must normalize away ZWNJ and map confusable pairs before comparison; rendering must use confusable-aware contexts. Revisit if a name-uniqueness or screening feature is added. |
+
+### Remediation Summary (Code Reviewer + Security Analyzer Gates)
+
+| Finding | Severity   | Status       | Key Fix                                                                                                                                                                                                                                  |
+| ------- | ---------- | ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| CR-01   | Blocker    | **Resolved** | `normalizeFullName` wraps `normalize('NFC')` in try/catch; lone surrogates caught and passed to pattern for rejection, no engine `RangeError` escapes as 500 detail.                                                                     |
+| CR-02   | Suggestion | **Resolved** | Swagger e2e assertion added for full-name step: request body schema (pattern, maxLength, required fields), operation-level `security` requirement (EnrollmentToken), path parameter `publicId`, error responses 400/401/403/409/410/429. |
+| CR-03   | Suggestion | **Resolved** | `any` types removed from e2e helpers: `issueToken` and `postFullNameStep` now typed as `NestNodeApplication`.                                                                                                                            |
+
+### Architectural Changes
+
+1. **New pure validation module** `enrollments.input-validation.ts` (canonical normalizers for full name, national code, birth date, referral code, password, username, referral code).
+2. **Full-name step schema** updated to `transform(normalizeFullName).pipe(z.string().regex(FULL_NAME_PATTERN).max(50))`.
+3. **Swagger documentation** updated with canonicalization description and example.
+4. **i18n messages** updated: bilingual validation messages for firstName/lastName.
+5. **Unit spec** `enrollments.input-validation.spec.ts` (108 tests: letter mappings, harakat, NFC, whitespace, ZWNJ, length, idempotency, digit sets, checksum vectors, Tehran date boundary, password charset/length, reserved names).
+6. **Schema spec** `enrollments.schema.spec.ts` (fullNameStepSchema describe + strict-object regression across all 10 request schemas).
+7. **E2E spec** `enrollments-full-name.e2e-spec.ts` (7 tests: canonicalization through real guard, 400 localized rejection, unknown-field rejection, fa locale, 401 missing token, 401 malformed token, 403 ownership mismatch).
+8. **Swagger e2e spec** extended with full-name step contract assertion.
+
+### Verification
+
+- All four test tiers pass: unit (584), e2e (123), Redis (89), database (53).
+- Code-reviewer verification: `APPROVED_WITH_SUGGESTIONS` → remediated → `APPROVED`.
+- Code-security-analyzer verification: `SECURITY_CHANGES_REQUIRED` → remediated → `SECURITY_APPROVED_WITH_INFORMATIONAL_FINDINGS`.
+- No Critical/High findings remain open. 1 Informational finding (ENR-SEC-022) documented (ZWNJ/confusable letter variants — no exploit path today).

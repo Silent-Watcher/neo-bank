@@ -335,6 +335,18 @@ its shared entity base plus the first feature entity (`Enrollment`, table
     All services and their unit tests live in `src/modules/enrollments/services/`.
 - Feature module `enrollments` (Phase 6 — step submission endpoints,
   `prompts/_064-enrollment-step-submission.md`): eight `POST /api/v1/enrollments/:publicId/step/:step-name`
+- Feature module `enrollments` (Phase 1 of the Validation Refactor — full-name
+  canonicalization, ADR-049, `prompts/_069-enrollment-validation-refactor.md`):
+  `POST /api/v1/enrollments/:publicId/step/full-name` now canonicalizes
+  `firstName`/`lastName` before validation through the pure normalizer
+  `normalizeFullName` in `enrollments.input-validation.ts` — NFC, Arabic→Persian
+  letter map (أ إ آ ٱ → ا, ؤ → و, ئ ي → ی, ء removed, ك → ک), harakat removal,
+  outer Unicode-whitespace trim, inter-word space collapse to one ASCII space.
+  Acceptance is decided by `FULL_NAME_PATTERN` over the 34-letter allowlist
+  (Persian alphabet + ة + ى; ZWNJ only between letters) plus a 50-code-point cap
+  measured after canonicalization. Only the canonical value is persisted; the
+  database CHECKs are unchanged. Validation messages are bilingual:
+  "The provided first name is invalid." / «نام واردشده معتبر نیست.»
 - Feature module `enrollments` (Phase 6 — progress endpoint):
   `GET /api/v1/enrollments/:publicId/progress` — retrieves current enrollment
   progress. Requires valid enrollment access token with `enrollment:progress`

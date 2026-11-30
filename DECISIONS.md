@@ -2265,6 +2265,10 @@ PostgreSQL integration tests must prove: two active enrollments cannot share a `
 - ADR-041 (type-contract precedent, constraint-name single source), ADR-040 (PG 18.7), ADR-033 (migration immutability)
 - `DEFERRED.md` _051 (national code is PII — protection decisions still open); `DEFERRED.md` _060 entries 1–2 (implemented in this phase)
 
+#### Amendment 2026-11-30: username charset tightened (Phase 4 of the Enrollment Validation Refactor)
+
+Statement 2's `CHECK (username ~ '^[a-z0-9._-]{3,30}$')` is superseded by `CHECK (username ~ '^[a-z0-9_]{3,30}$' AND username !~ '__')`: dots and hyphens are no longer allowed, and doubled underscores are rejected. The application contract adds a reserved-name list matched after removing all underscores (exact equality only). The lowercase-normalized storage and the partial unique index semantics are unchanged. The replacement lands as a new forward migration in Phase 4 (ADR-033); the old CHECK stays in place until then.
+
 ---
 
 ## ADR-043: Adopt Argon2id for Password Hashing
@@ -2858,3 +2862,69 @@ Rejected: Duplicate infrastructure. `nestjs-cls` already manages the ALS instanc
 - ADR-045 — Token validation establishes enrollment binding.
 - ADR-029 — Actor Context for audit attribution (must not be overwritten).
 - `src/shared/actor-context/actor-context.ts` — existing CLS pattern to follow.
+
+---
+
+## ADR-049: Enrollment Full Name Canonicalization — Pure Normalizer Before Validation
+
+- **Status:** Accepted
+- **Date:** 2026-11-30
+- **Scope:** Phase 1 of the Enrollment Validation Refactor (full name only; national code, birth date, referral code, username, password, occupation, and video verification remain at their pre-refactor validation).
+
+### Context
+
+The full name step accepted any string of at most 50 code points, with no canonicalization. The task "Enrollment Validation Refactor & Database Query Governance" (§4) confirms a strict target contract for the name fields. Installed-source facts shape the design:
+
+1. Zod 4.6.7 `z.string().min()`/`.max()` count Unicode code points (`v4/core/checks.js:272`).
+2. `String.prototype.trim()` also removes U+FEFF, which the contract classifies as a rejected format character.
+3. No test covers `submitStep` or any `/step/*` route; only `test/swagger.e2e-spec.ts` mentions the step paths.
+
+### Decision
+
+1. **One pure validation module.** All canonicalization and rule checks are exported pure functions in `enrollments.input-validation.ts`. Zod schemas compose them as transform-then-pipe, so controllers and services receive canonical values and persistence code is unchanged. Constants stay in `enrollments.enums.ts`. No dependency is added.
+2. **Outer whitespace trim.** One helper trims Unicode `White_Space` at both ends. Format and control characters are rejected, never trimmed away.
+3. **Full name** (one shared normalizer):
+   - NFC, then the letter map (أ إ آ ٱ to ا, ؤ to و, ئ ي to ی, ء removed, ك to ک), then Arabic harakat removed.
+   - Trim, then collapse inter-word spaces (ASCII space and Unicode space separators) to one ASCII space.
+   - One regex over the 34-letter allowlist: `^[L]+(?:\u200C[L]+| [L]+)*$`. ZWNJ may appear only between two letters.
+   - At most 50 code points, measured after canonicalization.
+   - Inner tabs, line breaks, and format characters are rejected.
+   - Only the canonical value is stored. The database is unchanged: the `char_length ≤ 50` CHECK stays and no alphabet CHECK is added.
+4. **Strict objects.** Every Enrollment request schema keeps `.strict()`, with a regression test over all ten.
+5. **Messages and Swagger.** Every new or changed message exists in both locales; wording is reviewed before writing. Swagger request schemas stay derived from Zod and show the canonical form.
+
+### Options Considered
+
+- **Normalizing in controllers or services:** rejected — two representations would reach persistence and rules would be duplicated across endpoints.
+- **A new validation/Unicode dependency, or class-validator DTOs:** rejected — native capabilities cover every rule; the repository standard is Zod 4.
+- **A database CHECK for the name alphabet:** rejected — the SQL would carry invisible ZWNJ and mirror a normalization product.
+- **`String.prototype.trim()` for the shared trim:** rejected — it silently removes U+FEFF.
+
+### Rationale
+
+One canonical representation per field is decided in one place and reaches the database already validated. Each rule is a pure function testable with vectors. Nothing is added beyond the confirmed contract.
+
+### Security Assessment
+
+- Canonical names remove look-alike variants (Arabic `ي`/`ك` vs Persian `ی`/`ک`), so one person cannot be stored under different spellings.
+- No OTP, password, or national code is logged.
+
+### Performance Implications
+
+Per-request CPU only: a few regex passes over strings of at most about 200 code points. No database or Redis round trip is added.
+
+### Operational Implications
+
+- No configuration.
+- No migration in Phase 1. The database CHECKs stay unchanged.
+
+### Testing and Migration Implications
+
+- **Unit:** vector tests for every rule — letter mappings, hamza removal, diacritics, NFC, `ة` and `ى` preservation, whitespace, ZWNJ placement, length before and after, idempotency.
+- **E2E:** the full-name step endpoint through an authenticated enrollment token, including unknown-key rejection in both locales.
+- **Swagger:** document assertions updated.
+
+### References
+
+- Task "Enrollment Validation Refactor & Database Query Governance" §4; prompt record `_069`.
+- ADR-041, ADR-030, ADR-033, ADR-021.

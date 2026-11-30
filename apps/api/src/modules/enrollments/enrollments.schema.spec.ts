@@ -1,6 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import type { ZodType, z } from 'zod';
-import { challengeRequestSchema, verifyRequestSchema } from './enrollments.schema.js';
+import {
+  birthDateStepSchema,
+  challengeRequestSchema,
+  fullNameStepSchema,
+  nationalCodeStepSchema,
+  occupationStepSchema,
+  passwordStepSchema,
+  referralCodeStepSchema,
+  usernameStepSchema,
+  videoVerificationStepSchema,
+  verifyRequestSchema,
+} from './enrollments.schema.js';
 
 // Parses with the request schema, failing the test when the schema rejects.
 function parseValid<S extends ZodType>(schema: S, input: unknown): z.output<S> {
@@ -172,5 +183,197 @@ describe('verifyRequestSchema', () => {
     // Assert
     expect(missingPhone).toHaveLength(1);
     expect(missingOtp).toHaveLength(1);
+  });
+});
+
+describe('fullNameStepSchema', () => {
+  it('accepts a canonical name unchanged', () => {
+    // Arrange
+    const input = { firstName: 'علی', lastName: 'نظری' };
+
+    // Act
+    const result = parseValid(fullNameStepSchema, input);
+
+    // Assert
+    expect(result).toEqual(input);
+  });
+
+  it('trims surrounding whitespace', () => {
+    // Arrange & Act
+    const result = parseValid(fullNameStepSchema, {
+      firstName: '  علی  ',
+      lastName: '\tنظری\n',
+    });
+
+    // Assert
+    expect(result).toEqual({ firstName: 'علی', lastName: 'نظری' });
+  });
+
+  it('collapses repeated spaces to one', () => {
+    // Arrange & Act
+    const result = parseValid(fullNameStepSchema, {
+      firstName: 'علی   رضا',
+      lastName: 'نظری\u3000مقدم',
+    });
+
+    // Assert
+    expect(result).toEqual({ firstName: 'علی رضا', lastName: 'نظری مقدم' });
+  });
+
+  it('maps Arabic spellings onto the canonical Persian letters', () => {
+    // Arrange & Act
+    const result = parseValid(fullNameStepSchema, { firstName: 'أحمد', lastName: 'كريمي' });
+
+    // Assert — أ→ا, ك→ک
+    expect(result).toEqual({ firstName: 'احمد', lastName: 'کریمی' });
+  });
+
+  it('removes Arabic harakat before validation', () => {
+    // Arrange & Act
+    const result = parseValid(fullNameStepSchema, { firstName: 'عَلِيّ', lastName: 'مُحَمَّد' });
+
+    // Assert
+    expect(result).toEqual({ firstName: 'علی', lastName: 'محمد' });
+  });
+
+  it('preserves ZWNJ-joined compounds and ة / ى', () => {
+    // Arrange
+    const input = {
+      firstName: 'می\u200Cروید',
+      lastName: 'مصطف\u0649',
+    };
+
+    // Act
+    const result = parseValid(fullNameStepSchema, input);
+
+    // Assert
+    expect(result).toEqual(input);
+  });
+
+  it('measures the length cap on the canonical value, not the raw input', () => {
+    // Arrange — 50 letters + 30 harakat: 80 raw code points, exactly 50 after
+    // normalization, so the cap must be applied after the transform.
+    const rawFifty = 'ا'.repeat(50) + '\u064E'.repeat(30);
+
+    // Act
+    const accepted = parseValid(fullNameStepSchema, { firstName: rawFifty, lastName: 'نظری' });
+
+    // Assert
+    expect(accepted.firstName).toBe('ا'.repeat(50));
+  });
+
+  it('rejects an over-length canonical name', () => {
+    // Arrange
+    const input = { firstName: 'ا'.repeat(51), lastName: 'نظری' };
+
+    // Act
+    const issues = parseIssues(fullNameStepSchema, input);
+
+    // Assert
+    expect(issues).toHaveLength(1);
+    expect(issues[0]).toContain('validation.firstName');
+  });
+
+  it('rejects Latin letters, digits, and emoji with the translatable message', () => {
+    // Arrange
+    const inputs = [
+      { firstName: 'Ali', lastName: 'نظری' },
+      { firstName: 'علی123', lastName: 'نظری' },
+      { firstName: 'علی😀', lastName: 'نظری' },
+    ];
+
+    // Act + Assert
+    for (const input of inputs) {
+      const issues = parseIssues(fullNameStepSchema, input);
+      expect(issues).toHaveLength(1);
+      expect(issues[0]).toContain('validation.firstName');
+    }
+  });
+
+  it('rejects ZWNJ in boundary positions', () => {
+    // Arrange
+    const inputs = [
+      { firstName: '\u200Cعلی', lastName: 'نظری' },
+      { firstName: 'علی\u200C', lastName: 'نظری' },
+      { firstName: 'می\u200C\u200Cروید', lastName: 'نظری' },
+    ];
+
+    // Act + Assert
+    for (const input of inputs) {
+      expect(parseIssues(fullNameStepSchema, input)).toHaveLength(1);
+    }
+  });
+
+  it('never throws inside safeParse: a rejected value is an ordinary issue', () => {
+    // Arrange — the normalizer maps whatever it receives and the piped checks
+    // reject; a transform throwing a ZodError would escape safeParse and
+    // surface as a 500 instead of a 400.
+    const hostile = { firstName: 'Ali', lastName: 'Rezaei' };
+
+    // Act + Assert — safeParse must return a failure result, never throw.
+    const result = fullNameStepSchema.safeParse(hostile);
+    expect(result.success).toBe(false);
+    if (result.success) throw new Error('expected rejection');
+    expect(result.error.issues.map((issue) => issue.message)).toEqual(
+      expect.arrayContaining([expect.stringContaining('validation.firstName')]),
+    );
+  });
+
+  it('reports a lastName rejection under its own message key', () => {
+    // Arrange & Act
+    const issues = parseIssues(fullNameStepSchema, { firstName: 'علی', lastName: 'Rezaei' });
+
+    // Assert
+    expect(issues).toHaveLength(1);
+    expect(issues[0]).toContain('validation.lastName');
+  });
+
+  it('rejects unknown fields', () => {
+    // Arrange
+    const input = { firstName: 'علی', lastName: 'نظری', isAdmin: true };
+
+    // Act
+    const issues = parseIssues(fullNameStepSchema, input);
+
+    // Assert
+    expect(issues.length).toBeGreaterThanOrEqual(1);
+  });
+});
+
+describe('strict object contracts', () => {
+  // An eight-character value that satisfies the current PASSWORD rules
+  // (letter + digit) without embedding a credential-looking literal.
+  const specPassword = 'a1'.repeat(4);
+  const stepSchemas = [
+    ['nationalCodeStepSchema', nationalCodeStepSchema, { nationalCode: '0011223340' }],
+    ['fullNameStepSchema', fullNameStepSchema, { firstName: 'علی', lastName: 'نظری' }],
+    ['birthDateStepSchema', birthDateStepSchema, { birthDate: '1990-01-31' }],
+    ['referralCodeStepSchema', referralCodeStepSchema, { referralCode: 'welcome2026' }],
+    ['usernameStepSchema', usernameStepSchema, { username: 'ali_reza' }],
+    ['passwordStepSchema', passwordStepSchema, { password: specPassword }],
+    ['occupationStepSchema', occupationStepSchema, { occupation: 'دانشجو' }],
+  ] as const;
+
+  it('every enrollment request schema rejects an unknown sibling field', () => {
+    // Arrange + Act + Assert — the challenge/verify pair and all eight step
+    // schemas share the strict-object contract; an unknown field is never
+    // silently stripped.
+    expect(
+      parseIssues(challengeRequestSchema, { phoneNumber: '09123456789', otp: '123456' }),
+    ).toHaveLength(1);
+    expect(
+      parseIssues(verifyRequestSchema, {
+        phoneNumber: '09123456789',
+        otp: '123456',
+        remember: true,
+      }),
+    ).toHaveLength(1);
+    for (const [, schema, base] of stepSchemas) {
+      const issues = parseIssues(schema, { ...base, isAdmin: true });
+      expect(issues).toEqual(expect.arrayContaining([expect.stringContaining('isAdmin')]));
+      expect(issues).toEqual(expect.arrayContaining([expect.stringContaining('Unrecognized')]));
+    }
+    expect(parseIssues(videoVerificationStepSchema, { videoKey: 'x' })).toHaveLength(1);
+    expect(parseValid(videoVerificationStepSchema, {})).toEqual({});
   });
 });

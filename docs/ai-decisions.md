@@ -774,3 +774,43 @@ requires developer approval before any ADR is created.
   and its callers.
 - **ADR Recommendation:** None — the design is the master prompt's
   prescription; the rejection-contract shape is implementation mechanics.
+
+### 37. Full-name canonicalization design (Phase 1, ADR-049, _069, 2026-11-30)
+
+- **Context:** the full-name step needed canonicalization (NFC, Arabic→Persian
+  letter mapping, diacritic removal, whitespace handling, ZWNJ rules, 34-letter
+  allowlist, 50-code-point cap) but the Phase 0 report wrongly stated 31 letters
+  and Zod's length semantics were unverified.
+- **Decision:** (1) Correct the allowlist to exactly 34 letters (32 Persian
+  - ة U+0629 + ى U+0649), pinned by a hex-list unit test. (2) Verify against
+    installed Zod 4.6.7 sources that string `.min()`/`.max()` count Unicode code
+    points (not UTF-16 units). (3) Design the normalizer as a pure, total
+    function that never throws — acceptance is decided by piped Zod checks
+    (`transform(normalizeFullName).pipe(regex + max)`) so a rejection is an
+    ordinary translatable issue, never an escaping exception (500). (4) Use a
+    two-regex trim (leading/trailing `\p{White_Space}`) instead of
+    `String.prototype.trim()` because trim() silently strips U+FEFF, which the
+    contract classifies as a rejected format character. (5) Catch the
+    `RangeError` from `normalize('NFC')` on lone surrogates and let the pattern
+    reject them. (6) Write ADR-049 for Phase 1 scope only; ADR-050/051 will
+    cover the remaining phases (occupation catalog, database query governance).
+- **Reasoning:** a transform that throws would escape `safeParse` as a 500;
+  the pattern-only acceptance keeps the validation pipe's localization intact.
+  The 34-letter correction matters because several letters are visually
+  confusable (ی/ي/ى, ک/ك). The ADR-per-phase grouping was approved by the
+  developer over one ADR per phase.
+- **Alternatives considered:** one ADR for all Phases 1-4 (rejected by
+  developer — preferred three ADRs); using `String.prototype.trim()`
+  (rejected — U+FEFF); throwing ZodError from the normalizer (rejected —
+  escapes safeParse as 500); 31-letter allowlist (wrong — corrected to 34).
+- **Trade-offs:** the normalizer is a mapping function, not a validator —
+  it cannot reject by itself; the piped checks do that. The lone-surrogate
+  catch adds a branch but keeps the "never throws" contract total.
+- **Impact:** `enrollments.input-validation.ts` (+spec), `enrollments.schema.ts`
+  (+spec), `enrollments.swagger.ts`, i18n `validation.json` (en/fa),
+  `test/enrollments-full-name.e2e-spec.ts`, `test/swagger.e2e-spec.ts`,
+  `DECISIONS.md` (ADR-049 + ADR-042 amendment), `docs/current-state.md`,
+  `docs/api.md`, `DEFERRED.md`, `docs/judge-findings.md`, `prompts/_069-...md`.
+- **Reversibility:** high — the normalizer is pure and isolated; swapping the
+  acceptance strategy later touches only the schema pipe.
+- **ADR Recommendation:** ADR-049 was written and accepted (Phase 1 scope).

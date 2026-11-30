@@ -353,3 +353,49 @@ Per the "Subagent Findings: Persistence, Derived Rules, and Test Integrity" rule
 **Status**: Open — not yet implemented.
 **Requirement**: Implement a scheduled background job (e.g., via `@nestjs/schedule` or external cron) that periodically scans for `INITIAL`/`IN_PROGRESS` enrollments where `expiresAt < NOW()` and transitions them to `EXPIRED` through the state machine (persisting the transition). Must run frequently enough (e.g., every minute) to keep the race window minimal.
 **Rationale**: The lazy expiration mechanism is correct but reactive; a background job makes the expiration proactive and eliminates the window where an effectively-expired enrollment blocks a new one.
+
+---
+
+## Mandated by Enrollment Validation Refactor (ADR-049, prompt record _069, 2026-11-30)
+
+### 1. Age Calculation Rules for Birth Date (Business — Deferred)
+
+**Origin**: Task "Enrollment Validation Refactor & Database Query Governance" §4.3 — approved but deferred business constraints for `birthDate`.
+**Status**: Open — not implemented. Only strict calendar validation and future-date rejection (Asia/Tehran) are in scope now.
+**Requirement**: When age policy lands: minimum age 18, maximum age 150, inclusive boundaries, and the 29 February birthday rule in non-leap years.
+**Rationale**: Age calculation is a business rule that belongs to a later approval; the current contract only guarantees a valid, non-future Gregorian date.
+
+### 2. Referral Code Issuance and Verification (Business — Deferred)
+
+**Origin**: Task §4.4 — the referral field is accepted as an optional opaque string (max 20) with no semantics.
+**Status**: Open — not implemented.
+**Requirement**: System-issued referral codes, ownership/existence validation, and referral-program persistence.
+**Rationale**: No referral provider integration exists yet; inventing validation now would be speculative.
+
+### 3. Reserved Username Database Management (Operational — Deferred)
+
+**Origin**: Task §4.5 — the 38-name reserved list is a hardcoded constant in Phase 4.
+**Status**: Open — not implemented.
+**Requirement**: A dedicated database table for reserved usernames, admin-panel management, dynamic additions/removals.
+**Rationale**: A static list covers the initial launch; dynamic management needs an admin surface that does not exist yet.
+
+### 4. Leetspeak Username Detection (Security — Deferred)
+
+**Origin**: Task §4.5 — reserved-name matching is exact after underscore removal; leetspeak (e.g. `4dm1n`) is not normalized.
+**Status**: Open — not implemented.
+**Requirement**: Leetspeak normalization and detection for reserved names.
+**Rationale**: Explicitly deferred by developer decision; exact matching is the approved baseline.
+
+### 5. Video Verification Upload (Feature — Deferred)
+
+**Origin**: Task §4.8 — video verification is outside the current scope.
+**Status**: Open — the step remains a placeholder (empty body, no upload).
+**Requirement**: Video upload, file validation, size restrictions, storage, media processing, verification workflow.
+**Rationale**: The upload integration is a separate task; the placeholder must not be presented as a completed feature.
+
+### 6. Occupation Catalog Dynamic Management (Operational — Deferred)
+
+**Origin**: Task §4.7 — the 22-title occupation catalog is seeded in Phase 5.
+**Status**: Open — not implemented.
+**Requirement**: Dynamic occupation management, admin-panel creation/editing, additional categories, lifecycle management.
+**Rationale**: The static approved catalog covers launch; dynamic management needs an admin surface.
