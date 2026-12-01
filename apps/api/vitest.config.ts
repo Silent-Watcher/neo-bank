@@ -6,6 +6,9 @@ export default defineConfig({
     alias: subpathImportAliases,
   },
   test: {
+    // Never pick up compiled output from dist/ — nest build emits JS spec
+    // files there and Vitest would run both src and dist copies.
+    exclude: ['dist/**', 'node_modules/**'],
     // Unit-tier coverage (ADR-035), enabled only through `pnpm test:coverage`
     // (`--coverage`); the plain unit run pays no collection overhead. Setting
     // `include` is what counts files no test imports (Vitest 5 has no

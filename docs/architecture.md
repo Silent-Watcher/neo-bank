@@ -150,19 +150,25 @@ repository (not a Turbo task), so formatting is repository-wide.
   NULL, application-set `createdAt` + 24 h, no database default) plus the
   ADR-042 step-data fields, all nullable with no database defaults:
   `national_code` (Iranian national code, `varchar(10)` format CHECK) and
-  `username` (lowercase-normalized, CHECK `^[a-z0-9._-]{3,30}$`) as identity
-  columns, prose fields with `char_length` CHECKs (`first_name`/`last_name`
-  ≤ 50, `referral_code` ≤ 20, `occupation` ≤ 100, `video_key` ≤ 500),
-  `birth_date` (native PostgreSQL `date`, application representation
-  `YYYY-MM-DD`), and `password_hash` (text, application-generated only —
-  hashing lands in Phase 6). A partial
+  `username` (lowercase-normalized, CHECK `^[a-z0-9_]{3,30}$` — no dots,
+  hyphens, or consecutive underscores; reserved-name rejection after removing
+  all underscores) as identity columns, prose fields with `char_length` CHECKs
+  (`first_name`/`last_name` ≤ 50, `referral_code` ≤ 20, `occupation` ≤ 100,
+  `video_key` ≤ 500), `birth_date` (native PostgreSQL `date`, application
+  representation `YYYY-MM-DD`), and `password_hash` (text, application-generated
+  only — hashing lands in Phase 6). The occupation step is backed by a
+  PostgreSQL catalog (`occupations` table, seeded by `Migration20261201041249`
+  with 22 approved titles in 3 categories, unique `title`, `category`); the
+  enrollment stores an `occupation_id` FK (`ON DELETE RESTRICT`); the legacy
+  `occupation` text column is retained for backwards compatibility and synced
+  with the catalog title. A partial
   unique index (`WHERE status <> 'EXPIRED'`) enforces the
   one-non-expired-Enrollment-per-phone invariant, and matching partial
   unique indexes on `national_code` and `username`
   (`WHERE <column> IS NOT NULL AND status <> 'EXPIRED'`) release those
-  identifiers when an enrollment expires. Three migrations
+  identifiers when an enrollment expires. Four migrations
   (`Migration20261116181139`, `Migration20261122000737`,
-  `Migration20261122011051`) are applied to the
+  `Migration20261122011051`, `Migration20261201041249`) are applied to the
   dev PostgreSQL; migrations are immutable and gated by the dedicated
   `migration-reviewer` subagent (ADR-033). The feature also owns a
   pure-domain `EnrollmentStateMachine`

@@ -55,6 +55,7 @@ describe('Swagger (e2e)', () => {
     expect(Object.keys(json.body.paths).sort()).toEqual([
       '/api/v1',
       '/api/v1/enrollments/challenge',
+      '/api/v1/enrollments/occupations',
       '/api/v1/enrollments/verify',
       '/api/v1/enrollments/{publicId}/progress',
       '/api/v1/enrollments/{publicId}/step/birth-date',

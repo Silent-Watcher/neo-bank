@@ -479,6 +479,92 @@ describe('nationalCodeStepSchema', () => {
   });
 });
 
+describe('occupationStepSchema', () => {
+  it('accepts a valid occupation title from the catalog', () => {
+    // Arrange — "دانشجو" is one of the 22 seeded titles
+    const input = { occupation: 'دانشجو' };
+
+    // Act
+    const result = parseValid(occupationStepSchema, input);
+
+    // Assert
+    expect(result).toEqual(input);
+  });
+
+  it('accepts another valid occupation title from the catalog', () => {
+    // Arrange — "برنامه‌نویس / متخصص فناوری اطلاعات (IT)" is a seeded title
+    const input = { occupation: 'برنامه‌نویس / متخصص فناوری اطلاعات (IT)' };
+
+    // Act
+    const result = parseValid(occupationStepSchema, input);
+
+    // Assert
+    expect(result).toEqual(input);
+  });
+
+  it('accepts any non-empty string — catalog membership is validated at the service level (DB lookup)', () => {
+    // Arrange — "مهندس نرم‌افزار" is NOT in the 22-title catalog, but the
+    // schema does not duplicate the catalog; the service resolves the exact
+    // title against the occupations table and rejects unknown titles.
+    const input = { occupation: 'مهندس نرم‌افزار' };
+
+    // Act
+    const result = parseValid(occupationStepSchema, input);
+
+    // Assert — schema passes any non-empty string; catalog check is in service
+    expect(result).toEqual(input);
+  });
+
+  it('rejects an empty string', () => {
+    // Arrange + Act
+    const issues = parseIssues(occupationStepSchema, { occupation: '' });
+
+    // Assert
+    expect(issues).toHaveLength(1);
+    expect(issues[0]).toContain('validation.occupation');
+  });
+
+  it('rejects whitespace-only string', () => {
+    // Arrange + Act
+    const issues = parseIssues(occupationStepSchema, { occupation: '   ' });
+
+    // Assert
+    expect(issues).toHaveLength(1);
+    expect(issues[0]).toContain('validation.occupation');
+  });
+
+  it('rejects a title exceeding the maximum length', () => {
+    // Arrange — 101 characters (max is 100)
+    const input = { occupation: 'ا'.repeat(101) };
+
+    // Act
+    const issues = parseIssues(occupationStepSchema, input);
+
+    // Assert
+    expect(issues).toHaveLength(1);
+    expect(issues[0]).toContain('validation.occupation');
+  });
+
+  it('rejects non-string input (type check at Zod level)', () => {
+    // Arrange + Act + Assert
+    expect(() => occupationStepSchema.parse({ occupation: 123 as unknown })).toThrow(
+      'expected string',
+    );
+  });
+
+  it('rejects unknown fields', () => {
+    // Arrange
+    const input = { occupation: 'دانشجو', isAdmin: true };
+
+    // Act
+    const issues = parseIssues(occupationStepSchema, input);
+
+    // Assert
+    expect(issues.length).toBeGreaterThanOrEqual(1);
+    expect(issues).toEqual(expect.arrayContaining([expect.stringContaining('isAdmin')]));
+  });
+});
+
 describe('strict object contracts', () => {
   // An eight-character value that satisfies the current PASSWORD rules
   // (letter + digit) without embedding a credential-looking literal.

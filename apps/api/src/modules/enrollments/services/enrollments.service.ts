@@ -11,6 +11,7 @@ import { RedisService } from '#redis/redis.service.js';
 import { ENROLLMENTS_CONFIG } from '#config/enrollments.config.js';
 import type { EnrollmentsConfig } from '#config/enrollments.config.js';
 import { Enrollment } from '#modules/enrollments/entities/enrollment.entity.js';
+import { Occupation } from '#modules/enrollments/entities/occupation.entity.js';
 import {
   ARGON2_MEMORY_COST,
   ARGON2_PARALLELISM,
@@ -589,5 +590,47 @@ export class EnrollmentsService {
     // Already active — return without mutation. Idempotent for repeated
     // verifications on the same phone within the same enrollment.
     return existing;
+  }
+
+  /**
+   * Returns the full occupation catalog (22 approved titles with categories).
+   * The client must send the exact title from this list when submitting
+   * the occupation step.
+   */
+  async getOccupationCatalog(): Promise<{ title: string; category: string }[]> {
+    const occupations = await this.em.find<Occupation>(
+      Occupation,
+      {},
+      { orderBy: { title: 'ASC' } },
+    );
+    return occupations.map((o) => ({ title: o.title, category: o.category }));
+  }
+
+  /**
+   * Submits the occupation step: resolves the submitted title to an
+   * Occupation entity and sets the occupation_id FK.
+   */
+  async submitOccupation(
+    enrollmentId: string,
+    occupationTitle: string,
+  ): Promise<{
+    publicId: string;
+    status: string;
+    currentStep: string;
+    expiresAt: string;
+  }> {
+    const occupation = await this.em.findOne(Occupation, { title: occupationTitle });
+    if (occupation === null) {
+      throw new AppHttpException(
+        ErrorCode.EnrollmentStepNotAllowed,
+        this.i18n.t('validation.occupationNotInCatalog'),
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+    return this.submitStep(enrollmentId, 'OCCUPATION', new Date(), (enrollment) => {
+      enrollment.occupationId = occupation.id;
+      // Also update the legacy text field for backwards compatibility
+      enrollment.occupation = occupation.title;
+    });
   }
 }

@@ -3101,3 +3101,68 @@ Per-request CPU only: a few regex passes and string operations over strings of a
 
 - Task "Enrollment Validation Refactor & Database Query Governance" §4.5; prompt record `_071`.
 - ADR-049, ADR-050, ADR-033, ADR-021.
+
+---
+
+## ADR-052: Enrollment Occupation Catalog — Controlled Enumeration in PostgreSQL
+
+- **Status:** Accepted
+- **Date:** 2026-12-01
+
+### Context
+
+The Enrollment form includes an `occupation` step. Previously this was a free-text field (max 100 characters) with no controlled vocabulary. The developer has now approved a fixed catalog of 22 occupation titles grouped into 3 categories, backed by a PostgreSQL table. The catalog is the single source of truth; the application keeps no hardcoded copy.
+
+### Decision
+
+1. **New `occupations` table** seeded by `Migration20261201041249` with exactly 22 titles and their categories.
+2. **Unique constraint** on `title` — the catalog is an enumeration, not a free-text list.
+3. **Enrollment FK** `occupation_id` references `occupations.id` with `ON DELETE RESTRICT` (catalog rows are protected while referenced).
+4. **Legacy `occupation` text column** is preserved alongside the FK for backwards compatibility during migration; it is backfilled from the legacy text by exact title match. Unmatched rows keep `NULL` FK and their original text.
+5. **Public API contract** — the client sends the exact title from the catalog; the backend resolves it to the internal `occupation_id` FK. The catalog endpoint (`GET /enrollments/occupations`) returns only `title` and `category` — never the internal ID.
+6. **Validation** — the schema validates the input is a non-empty string within the length contract (1–100 chars). Catalog membership is validated at the service layer by exact title lookup against the `occupations` table. Unknown titles are rejected with a generic `ENROLLMENT_STEP_NOT_ALLOWED` error.
+7. **Dynamic management** (admin UI, additional categories, title lifecycle) is explicitly deferred.
+
+### Options Considered
+
+- **Keep free-text with application-side validation:** rejected — no controlled vocabulary, impossible to group or analyze occupations.
+- **Separate `occupation_categories` table:** rejected — the 22 titles map to only 3 categories; a separate table adds unnecessary complexity (YAGNI). The category is a display attribute on the occupation row.
+- **Expose `occupation_id` in the public API:** rejected — the internal BIGINT identifier is an implementation detail; the title is the stable business key.
+- **Soft-delete on catalog rows:** rejected — `ON DELETE RESTRICT` prevents accidental deletion while referenced; lifecycle management is deferred.
+- **Client-side catalog caching with stale-while-revalidate:** accepted for future optimization; current implementation reads from the database on every request (22 rows, negligible latency).
+
+### Rationale
+
+The catalog is a fixed business enumeration defined by the product team. PostgreSQL is the single source of truth. The FK with `RESTRICT` enforces referential integrity at the database level. The legacy text column ensures no data loss during migration. The service-layer lookup guarantees that only approved titles are accepted, even if the schema validation is bypassed.
+
+### Security Assessment
+
+- Exact title match prevents injection of arbitrary occupation strings.
+- Generic error message (`ENROLLMENT_STEP_NOT_ALLOWED`) for unknown titles prevents enumeration of the catalog.
+- `ON DELETE RESTRICT` prevents removal of catalog entries that are in use.
+- The internal `occupation_id` is never exposed to the client.
+
+### Performance Implications
+
+- Catalog endpoint reads 22 rows from `occupations` table (ordered by title). Negligible latency; no caching needed at this scale.
+- Service lookup uses indexed `title` column (unique constraint). Single-row lookup.
+- No additional Redis or external service calls.
+
+### Operational Implications
+
+- Migration `Migration20261201041249` creates the table, seeds 22 rows, adds FK, and backfills. Reviewed by `migration-reviewer` (ADR-033).
+- The legacy `occupation` text column is not dropped — it remains for historical data and backwards compatibility.
+- Dynamic catalog management (add/edit/delete titles, categories) is deferred to a future task.
+
+### Testing and Migration Implications
+
+- **Unit:** schema accepts any non-empty string ≤100 chars; rejects empty, whitespace-only, over-length, unknown fields.
+- **DB:** `enrollment.db-spec.ts` tests: 22 titles seeded, unique title constraint, FK RESTRICT, valid FK round-trip, legacy text preserved.
+- **Parity:** `migrations-parity.db-spec.ts` replays the migration and verifies schema shape including `occupation_id` column.
+- **E2E:** GET `/occupations` returns 22 titles; POST `/step/occupation` accepts valid title, rejects unknown title; auth required.
+- **Swagger:** `SwaggerGetOccupationCatalog` and updated `SwaggerSubmitOccupation` reflect catalog contract.
+
+### References
+
+- Task "Enrollment Validation Refactor & Database Query Governance" §4.7; prompt record `_072`.
+- ADR-033 (Migration Governance), ADR-029 (BaseEntity), ADR-041/042 (Enrollment Data Model).

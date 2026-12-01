@@ -1,5 +1,5 @@
 import { Check, Entity, Property, Unique } from '@mikro-orm/decorators/legacy';
-import { OptionalProps } from '@mikro-orm/core';
+import { BigIntType, OptionalProps } from '@mikro-orm/core';
 import type { Opt } from '@mikro-orm/core';
 
 import { BaseEntity } from '#database/base.entity.js';
@@ -246,4 +246,13 @@ export class Enrollment extends BaseEntity {
    */
   @Property({ columnType: 'text' })
   videoKey: Opt<string> | null = null;
+
+  /**
+   * Foreign key to the occupation catalog (ADR-052).
+   * The client submits the exact title from the catalog; the backend resolves
+   * it to the internal occupation_id FK. The legacy `occupation` text field
+   * is kept for backwards compatibility during migration.
+   */
+  @Property({ type: new BigIntType('string'), nullable: true })
+  occupationId: Opt<string> | null = null;
 }

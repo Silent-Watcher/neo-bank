@@ -11,6 +11,7 @@ export default defineConfig({
   },
   test: {
     include: ['**/*.db-spec.ts'],
+    exclude: ['dist/**', 'node_modules/**'],
     environment: 'node',
     fileParallelism: false,
     // Each db-spec file boots its own Testcontainers container in beforeAll;

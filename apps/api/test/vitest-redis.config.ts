@@ -10,6 +10,7 @@ export default defineConfig({
   },
   test: {
     include: ['**/*.redis-spec.ts'],
+    exclude: ['dist/**', 'node_modules/**'],
     environment: 'node',
     fileParallelism: false,
   },

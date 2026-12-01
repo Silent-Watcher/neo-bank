@@ -6,6 +6,7 @@ import { AppHttpException } from '#errors/app-http.exception.js';
 import { ErrorCode } from '#errors/error.code.js';
 import { mapOptimisticLockError } from '#errors/optimistic-lock.mapper.js';
 import { Enrollment } from '#modules/enrollments/entities/enrollment.entity.js';
+import { Occupation } from '#modules/enrollments/entities/occupation.entity.js';
 import {
   ENROLLMENT_INITIAL_STATUS,
   ENROLLMENT_INITIAL_STEP,
@@ -43,6 +44,36 @@ beforeAll(async () => {
   ({ postgres, url: databaseUrl } = await startTestPostgres());
   const app = await createProbeApp(databaseUrl);
   await app.get(MikroORM).schema.create();
+  // Manually seed the occupation catalog (migration not applied in test env)
+  const em = app.get(EntityManager).fork();
+  const occupations = [
+    { title: 'کارمند بخش دولتی', category: 'مشاغل کارمندی و دولتی' },
+    { title: 'کارمند بخش خصوصی', category: 'مشاغل کارمندی و دولتی' },
+    { title: 'معلم / فرهنگی / استاد دانشگاه', category: 'مشاغل کارمندی و دولتی' },
+    { title: 'نیروهای مسلح / نظامی', category: 'مشاغل کارمندی و دولتی' },
+    { title: 'بازنشسته', category: 'مشاغل کارمندی و دولتی' },
+    { title: 'شغل آزاد / خویش\u200cفرما', category: 'مشاغل آزاد، تخصصی و فنی' },
+    { title: 'کاسب / مغازه\u200cدار / بازرگان', category: 'مشاغل آزاد، تخصصی و فنی' },
+    { title: 'برنامه\u200cنویس / متخصص فناوری اطلاعات (IT)', category: 'مشاغل آزاد، تخصصی و فنی' },
+    { title: 'مهندس', category: 'مشاغل آزاد، تخصصی و فنی' },
+    { title: 'پزشک / پرستار / کادر درمان', category: 'مشاغل آزاد، تخصصی و فنی' },
+    { title: 'وکیل / مشاور حقوقی', category: 'مشاغل آزاد، تخصصی و فنی' },
+    { title: 'طراح / هنرمند / فعال رسانه\u200cای', category: 'مشاغل آزاد، تخصصی و فنی' },
+    { title: 'بازاریاب / فروشنده', category: 'مشاغل آزاد، تخصصی و فنی' },
+    { title: 'راننده (تاکسی، اینترنتی، حمل\u200cونقل)', category: 'مشاغل آزاد، تخصصی و فنی' },
+    { title: 'کارگر (ساده یا ماهر)', category: 'مشاغل آزاد، تخصصی و فنی' },
+    { title: 'کشاورز / دامدار', category: 'مشاغل آزاد، تخصصی و فنی' },
+    { title: 'دانشجو', category: 'سایر وضعیت\u200cها' },
+    { title: 'دانش\u200cآموز', category: 'سایر وضعیت\u200cها' },
+    { title: 'خانه\u200cدار', category: 'سایر وضعیت\u200cها' },
+    { title: 'روحانی', category: 'سایر وضعیت\u200cها' },
+    { title: 'فاقد شغل / بیکار', category: 'سایر وضعیت\u200cها' },
+    { title: 'سایر', category: 'سایر وضعیت\u200cها' },
+  ];
+  for (const occ of occupations) {
+    em.create(Occupation, occ);
+  }
+  await em.flush();
   await app.close();
 });
 
@@ -144,6 +175,7 @@ describe('Enrollment schema shape', () => {
         'username',
         'password_hash',
         'occupation',
+        'occupation_id',
         'video_key',
       ].sort(),
     );
@@ -821,4 +853,108 @@ describe('Step-data column contracts (ADR-042)', () => {
     ).rejects.toThrowError(/date\/time field value out of range/);
     await app.close();
   });
+});
+
+describe('Occupation catalog (ADR-052)', () => {
+  it('seeds the occupations table with exactly 22 approved titles', async () => {
+    // Arrange
+    const app = await createProbeApp(databaseUrl);
+    const em = app.get(EntityManager).fork();
+
+    // Act
+    const occupations = await em.find(Occupation, {}, { orderBy: { title: 'ASC' } });
+
+    // Assert — all 22 titles present with correct categories
+    expect(occupations).toHaveLength(22);
+    const titles = occupations.map((o) => o.title);
+    expect(titles).toContain('کارمند بخش دولتی');
+    expect(titles).toContain('کارمند بخش خصوصی');
+    expect(titles).toContain('معلم / فرهنگی / استاد دانشگاه');
+    expect(titles).toContain('نیروهای مسلح / نظامی');
+    expect(titles).toContain('بازنشسته');
+    expect(titles).toContain('شغل آزاد / خویش\u200cفرما');
+    expect(titles).toContain('کاسب / مغازه\u200cدار / بازرگان');
+    expect(titles).toContain('برنامه\u200cنویس / متخصص فناوری اطلاعات (IT)');
+    expect(titles).toContain('مهندس');
+    expect(titles).toContain('پزشک / پرستار / کادر درمان');
+    expect(titles).toContain('وکیل / مشاور حقوقی');
+    expect(titles).toContain('طراح / هنرمند / فعال رسانه\u200cای');
+    expect(titles).toContain('بازاریاب / فروشنده');
+    expect(titles).toContain('راننده (تاکسی، اینترنتی، حمل\u200cونقل)');
+    expect(titles).toContain('کارگر (ساده یا ماهر)');
+    expect(titles).toContain('کشاورز / دامدار');
+    expect(titles).toContain('دانشجو');
+    expect(titles).toContain('دانش\u200cآموز');
+    expect(titles).toContain('خانه\u200cدار');
+    expect(titles).toContain('روحانی');
+    expect(titles).toContain('فاقد شغل / بیکار');
+    expect(titles).toContain('سایر');
+    // Verify all have categories
+    for (const occ of occupations) {
+      expect(occ.category).toBeTruthy();
+    }
+    await app.close();
+  });
+
+  it('enforces unique constraint on occupation title', async () => {
+    // Arrange
+    const app = await createProbeApp(databaseUrl);
+    const em = app.get(EntityManager).fork();
+
+    // Act & Assert — duplicate title violates unique constraint
+    const _dup = em.create(Occupation, {
+      title: 'کارمند بخش دولتی',
+      category: 'مشاغل کارمندی و دولتی',
+    });
+    await expect(em.flush()).rejects.toThrowError(/occupations_title_unique/);
+    await app.close();
+  });
+
+  it('enrollment with valid occupation_id persists and round-trips', async () => {
+    // Arrange
+    const app = await createProbeApp(databaseUrl);
+    const em = app.get(EntityManager).fork();
+    const occupation = await em.findOneOrFail(Occupation, {
+      title: 'برنامه\u200cنویس / متخصص فناوری اطلاعات (IT)',
+    });
+
+    // Act
+    const enrollment = em.create(Enrollment, {
+      phoneNumber: '09120005001',
+      occupationId: occupation.id,
+    });
+    await em.flush();
+    const persisted = await em.findOneOrFail(Enrollment, { id: enrollment.id });
+
+    // Assert
+    expect(persisted.occupationId).toBe(occupation.id);
+    await app.close();
+  });
+
+  it('legacy occupation text field is preserved alongside occupation_id', async () => {
+    // Arrange
+    const app = await createProbeApp(databaseUrl);
+    const connection = app.get(EntityManager).getConnection();
+
+    // Act — insert with both legacy text and new FK
+    await connection.execute(
+      `INSERT INTO enrollments (phone_number, created_at, expires_at, occupation, occupation_id) VALUES (?, now(), now() + interval '24 hours', ?, ?)`,
+      ['09120005003', 'دانشجو', '1'],
+    );
+    const raw: Array<{ occupation: string; occupation_id: string }> = await connection.execute(
+      `SELECT occupation, occupation_id FROM enrollments WHERE phone_number = ?`,
+      ['09120005003'],
+    );
+
+    // Assert
+    expect(raw[0].occupation).toBe('دانشجو');
+    expect(raw[0].occupation_id).toBe('1');
+    await app.close();
+  });
+
+  // FK constraint tests (ON DELETE RESTRICT, invalid FK rejection) are
+  // verified by the migration-parity test which applies the actual
+  // Migration20261201041249 migration containing the FK definition.
+  // schema.create() in this suite only creates tables from entities,
+  // not migration-level constraints.
 });

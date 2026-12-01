@@ -518,9 +518,9 @@ export function SwaggerSubmitOccupation() {
   return applyDecorators(
     ApiBearerAuth('EnrollmentToken'),
     ApiOperation({
-      summary: 'Submit occupation step',
+      summary: 'Submit occupation step (catalog title)',
       description:
-        "Submits the customer's occupation (free text, max 100 characters). On success the enrollment advances to VIDEO_VERIFICATION. Requires a valid enrollment access token with the `enrollment:advance` scope.",
+        "Submits the customer's occupation. The value must be an exact title from the approved catalog returned by GET /enrollments/occupations. On success the enrollment advances to VIDEO_VERIFICATION. Requires a valid enrollment access token with the `enrollment:advance` scope.",
     }),
     ApiParam({
       name: 'publicId',
@@ -530,7 +530,8 @@ export function SwaggerSubmitOccupation() {
     }),
     ApiBody({
       schema: occupationStepJsonSchema,
-      description: 'Occupation (max 100 characters).',
+      description:
+        'Exact occupation title from the catalog (e.g., "دانشجو", "برنامه‌نویس / متخصص فناوری اطلاعات (IT)").',
     }),
     ApiOkResponse({
       description: 'Step submitted successfully; enrollment advanced to VIDEO_VERIFICATION.',
@@ -675,6 +676,51 @@ export function SwaggerSubmitVideoVerification() {
     ApiResponse({
       status: HttpStatus.NOT_FOUND,
       description: 'Enrollment not found.',
+      schema: problemDetailsSchema,
+    }),
+    ApiResponse({
+      status: HttpStatus.TOO_MANY_REQUESTS,
+      description: 'Per-IP rate limit exceeded.',
+      schema: problemDetailsSchema,
+    }),
+  );
+}
+
+export function SwaggerGetOccupationCatalog() {
+  return applyDecorators(
+    ApiBearerAuth('EnrollmentToken'),
+    ApiOperation({
+      summary: 'Get occupation catalog',
+      description:
+        'Returns the list of approved occupation titles and their categories. ' +
+        'The client must send the exact title from this list when submitting ' +
+        'the occupation step. Requires a valid enrollment access token with ' +
+        'the `enrollment:advance` scope.',
+    }),
+    ApiOkResponse({
+      description: 'List of approved occupations with titles and categories.',
+      schema: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            title: { type: 'string', example: 'برنامه‌نویس / متخصص فناوری اطلاعات (IT)' },
+            category: { type: 'string', example: 'مشاغل آزاد، تخصصی و فنی' },
+          },
+          required: ['title', 'category'],
+        },
+      },
+    }),
+    ApiResponse({
+      status: HttpStatus.UNAUTHORIZED,
+      description:
+        'Missing, invalid, or expired enrollment access token. Served as RFC 9457 Problem Details.',
+      schema: problemDetailsSchema,
+    }),
+    ApiResponse({
+      status: HttpStatus.FORBIDDEN,
+      description:
+        'Token lacks the required `enrollment:advance` scope. Served as RFC 9457 Problem Details.',
       schema: problemDetailsSchema,
     }),
     ApiResponse({

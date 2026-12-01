@@ -13,5 +13,6 @@
     "charset": "Password contains invalid characters."
   },
   "occupation": "The provided occupation is invalid.",
+  "occupationNotInCatalog": "The occupation must be one of the approved titles from the catalog.",
   "invalid_type": "Expected {expected}, but received {received}."
 }

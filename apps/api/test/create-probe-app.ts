@@ -4,6 +4,7 @@ import { ThrottlerStorage, ThrottlerStorageService } from '@nestjs/throttler';
 
 import { BaseEntity } from '#database/base.entity.js';
 import { Enrollment } from '#modules/enrollments/entities/enrollment.entity.js';
+import { Occupation } from '#modules/enrollments/entities/occupation.entity.js';
 import {
   buildRuntimeMikroOrmOptions,
   DATABASE_POOL_MAX_DEFAULT,
@@ -24,16 +25,16 @@ export function createProbeApp(databaseUrl: string) {
     configureModule: (builder) => {
       // The ORM options themselves are supplied (not the DATABASE_CONFIG
       // namespace token — ConfigService holds the registerAs factory result
-      // and does not observe provider overrides on it). Both entities are
-      // listed explicitly (the MikroORM rule for explicit entity lists):
-      // with autoLoadEntities on, @mikro-orm/nestjs copies forFeature
-      // registrations into `entitiesTs`, and TS-mode discovery (Vitest)
-      // uses `entitiesTs` INSTEAD of `entities` — the override must not
-      // depend on that path.
+      // and does not observe provider overrides on it). Every entity
+      // registered with forFeature is listed explicitly (the MikroORM rule
+      // for explicit entity lists): with autoLoadEntities on,
+      // @mikro-orm/nestjs copies forFeature registrations into `entitiesTs`,
+      // and TS-mode discovery (Vitest) uses `entitiesTs` INSTEAD of
+      // `entities` — the override must not depend on that path.
       builder.overrideProvider(MIKRO_ORM_MODULE_OPTIONS).useValue({
         driver: PostgreSqlDriver,
         ...buildRuntimeMikroOrmOptions(databaseUrl, DATABASE_POOL_MAX_DEFAULT),
-        entities: [BaseEntity, Enrollment],
+        entities: [BaseEntity, Enrollment, Occupation],
         autoLoadEntities: false,
       });
       // Redis keeps the validation-only placeholder from env/.env.db-test,

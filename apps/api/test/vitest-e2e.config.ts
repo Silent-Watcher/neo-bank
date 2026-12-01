@@ -9,6 +9,7 @@ export default defineConfig({
   },
   test: {
     include: ['**/*.e2e-spec.ts'],
+    exclude: ['dist/**', 'node_modules/**'],
     environment: 'node',
     // Files run sequentially: they share ONE Testcontainers Redis (ADR-025),
     // and the rate-limit and idempotency scenarios assert exact Redis key

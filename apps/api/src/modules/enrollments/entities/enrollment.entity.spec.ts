@@ -85,6 +85,7 @@ describe('Enrollment metadata', () => {
       'passwordHash',
       'occupation',
       'videoKey',
+      'occupationId',
     ]);
   });
 
@@ -115,6 +116,7 @@ describe('Enrollment metadata', () => {
       'username',
       'passwordHash',
       'occupation',
+      'occupationId',
       'videoKey',
     ] as const) {
       expect(properties[name].defaultRaw).toBeUndefined();

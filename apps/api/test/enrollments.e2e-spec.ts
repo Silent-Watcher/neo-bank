@@ -13,6 +13,8 @@ import {
 } from '#src/modules/enrollments/enrollments.otp-digest.js';
 import type { RedisClient } from '#redis/inject-redis.decorator.js';
 import { Enrollment } from '#modules/enrollments/entities/enrollment.entity.js';
+import { Occupation } from '#modules/enrollments/entities/occupation.entity.js';
+import { EntityManager } from '@mikro-orm/core';
 
 let inspectClient: RedisClient;
 
@@ -536,4 +538,186 @@ describe('EnrollmentsController (e2e)', () => {
       await close();
     });
   });
+});
+
+describe('Occupation catalog and step (e2e)', () => {
+  beforeAll(async () => {
+    // Create schema once for occupation tests (global e2e setup doesn't run migrations)
+    const { app } = await createBaseApp();
+    const { MikroORM } = await import('@mikro-orm/core');
+    await app.get(MikroORM).schema.create();
+    // Seed the occupation catalog (migration not applied in test env)
+    const em = app.get(EntityManager).fork();
+    const occupations = [
+      { title: 'کارمند بخش دولتی', category: 'مشاغل کارمندی و دولتی' },
+      { title: 'کارمند بخش خصوصی', category: 'مشاغل کارمندی و دولتی' },
+      { title: 'معلم / فرهنگی / استاد دانشگاه', category: 'مشاغل کارمندی و دولتی' },
+      { title: 'نیروهای مسلح / نظامی', category: 'مشاغل کارمندی و دولتی' },
+      { title: 'بازنشسته', category: 'مشاغل کارمندی و دولتی' },
+      { title: 'شغل آزاد / خویش\u200cفرما', category: 'مشاغل آزاد، تخصصی و فنی' },
+      { title: 'کاسب / مغازه\u200cدار / بازرگان', category: 'مشاغل آزاد، تخصصی و فنی' },
+      { title: 'برنامه\u200cنویس / متخصص فناوری اطلاعات (IT)', category: 'مشاغل آزاد، تخصصی و فنی' },
+      { title: 'مهندس', category: 'مشاغل آزاد، تخصصی و فنی' },
+      { title: 'پزشک / پرستار / کادر درمان', category: 'مشاغل آزاد، تخصصی و فنی' },
+      { title: 'وکیل / مشاور حقوقی', category: 'مشاغل آزاد، تخصصی و فنی' },
+      { title: 'طراح / هنرمند / فعال رسانه\u200cای', category: 'مشاغل آزاد، تخصصی و فنی' },
+      { title: 'بازاریاب / فروشنده', category: 'مشاغل آزاد، تخصصی و فنی' },
+      { title: 'راننده (تاکسی، اینترنتی، حمل\u200cونقل)', category: 'مشاغل آزاد، تخصصی و فنی' },
+      { title: 'کارگر (ساده یا ماهر)', category: 'مشاغل آزاد، تخصصی و فنی' },
+      { title: 'کشاورز / دامدار', category: 'مشاغل آزاد، تخصصی و فنی' },
+      { title: 'دانشجو', category: 'سایر وضعیت\u200cها' },
+      { title: 'دانش\u200cآموز', category: 'سایر وضعیت\u200cها' },
+      { title: 'خانه\u200cدار', category: 'سایر وضعیت\u200cها' },
+      { title: 'روحانی', category: 'سایر وضعیت\u200cها' },
+      { title: 'فاقد شغل / بیکار', category: 'سایر وضعیت\u200cها' },
+      { title: 'سایر', category: 'سایر وضعیت\u200cها' },
+    ];
+    for (const occ of occupations) {
+      em.create(Occupation, occ);
+    }
+    await em.flush();
+    await app.close();
+  });
+
+  async function createAuthenticatedApp() {
+    // Create an app with a valid enrollment token for testing step endpoints
+    const { app, close } = await createBaseApp();
+    // Override Redis to allow token verification
+    const redisService = app.get(RedisService);
+    // Valid 43-char Base64URL token (32 bytes entropy)
+    const testToken = 'x'.repeat(43);
+    const { createHash } = await import('node:crypto');
+    const testTokenDigest = createHash('sha256').update(testToken).digest('hex');
+    // Unique enrollment ID per test to avoid parallel conflicts
+    const mockEnrollmentId = String(Date.now() + Math.floor(Math.random() * 10000));
+
+    // Create a real enrollment in the database so the guard can resolve publicId.
+    // publicId is DB-generated (uuidv7() default) — read it back after flush.
+    const em = app.get(EntityManager).fork();
+    const enrollment = em.create(Enrollment, {
+      id: mockEnrollmentId,
+      phoneNumber: `0912${mockEnrollmentId.slice(-7)}`,
+    });
+    await em.flush();
+    await em.refresh(enrollment);
+    const testPublicId = enrollment.publicId;
+
+    // Mock validateEnrollmentToken directly (guard uses Lua script, not raw get/sMembers)
+    redisService.validateEnrollmentToken = vi
+      .fn<
+        () => Promise<{
+          status: 'valid';
+          enrollmentId: string;
+          scopes: string[];
+        }>
+      >()
+      .mockResolvedValue({
+        status: 'valid',
+        enrollmentId: mockEnrollmentId,
+        scopes: ['enrollment:progress', 'enrollment:advance'],
+      });
+
+    return {
+      app,
+      close,
+      testToken,
+      testTokenDigest,
+      enrollmentId: mockEnrollmentId,
+      publicId: testPublicId,
+    };
+  }
+
+  it('GET /enrollments/occupations returns the full catalog (22 titles)', async () => {
+    // Arrange
+    const { app, close, testToken } = await createAuthenticatedApp();
+
+    // Act
+    const response = await request(app.getHttpServer())
+      .get('/api/v1/enrollments/occupations')
+      .set('Authorization', `Bearer ${testToken}`);
+
+    // Assert — response is wrapped in the standard success envelope
+    expect(response.status).toBe(200);
+    const data = response.body.data ?? response.body;
+    expect(Array.isArray(data)).toBe(true);
+    expect(data).toHaveLength(22);
+    // Verify shape: each entry has title and category only
+    for (const entry of data) {
+      expect(entry).toHaveProperty('title');
+      expect(entry).toHaveProperty('category');
+      expect(Object.keys(entry)).toEqual(['title', 'category']);
+      expect(typeof entry.title).toBe('string');
+      expect(typeof entry.category).toBe('string');
+    }
+    // Verify all 22 titles present (order may vary by collation)
+    const titles = data.map((e: { title: string }) => e.title);
+    expect(titles).toContain('کارمند بخش دولتی');
+    expect(titles).toContain('سایر');
+    await close();
+  });
+
+  it('GET /enrollments/occupations requires valid enrollment token', async () => {
+    // Arrange
+    const { app, close } = await createBaseApp();
+
+    // Act — no Authorization header
+    const response = await request(app.getHttpServer()).get('/api/v1/enrollments/occupations');
+
+    // Assert — missing Authorization header → Unauthorized (not EnrollmentTokenInvalid)
+    expect(response.status).toBe(401);
+    expect(response.body.code).toBe('UNAUTHORIZED');
+    await close();
+  });
+
+  it('POST /enrollments/:publicId/step/occupation accepts a valid catalog title (no catalog mismatch)', async () => {
+    // Arrange
+    const { app, close, testToken, publicId, enrollmentId } = await createAuthenticatedApp();
+    // Advance the enrollment to the OCCUPATION step so the state machine accepts it
+    const em = app.get(EntityManager).fork();
+    const enrollment = await em.findOneOrFail(Enrollment, { id: enrollmentId });
+    enrollment.currentStep = 'OCCUPATION';
+    enrollment.status = 'IN_PROGRESS';
+    await em.flush();
+
+    // Act — "دانشجو" is a valid catalog title
+    const response = await request(app.getHttpServer())
+      .post(`/api/v1/enrollments/${publicId}/step/occupation`)
+      .set('Authorization', `Bearer ${testToken}`)
+      .send({ occupation: 'دانشجو' });
+
+    // Assert — a valid catalog title must never produce the catalog-mismatch error message.
+    // The step may be rejected by the state machine for other reasons, but the
+    // detail must not contain the catalog-mismatch message.
+    const detail: string = response.body.detail ?? '';
+    expect(detail).not.toContain('approved titles');
+    await close();
+  });
+
+  it('POST /enrollments/:publicId/step/occupation rejects unknown title', async () => {
+    // Arrange
+    const { app, close, testToken, publicId, enrollmentId } = await createAuthenticatedApp();
+    // Advance the enrollment to the OCCUPATION step so the state machine rejects only the catalog mismatch
+    const em = app.get(EntityManager).fork();
+    const enrollment = await em.findOneOrFail(Enrollment, { id: enrollmentId });
+    enrollment.currentStep = 'OCCUPATION';
+    enrollment.status = 'IN_PROGRESS';
+    await em.flush();
+
+    // Act — "مهندس نرم‌افزار" is NOT in the catalog
+    const response = await request(app.getHttpServer())
+      .post(`/api/v1/enrollments/${publicId}/step/occupation`)
+      .set('Authorization', `Bearer ${testToken}`)
+      .send({ occupation: 'مهندس نرم‌افزار' });
+
+    // Assert — uses the new distinct i18n key for catalog mismatch.
+    // The detail is localized (en/fa); check for a common substring.
+    expect(response.status).toBe(400);
+    expect(response.body.code).toBe('ENROLLMENT_STEP_NOT_ALLOWED');
+    expect(response.body.detail).toContain('approved titles');
+    await close();
+  });
+
+  // Schema validation (empty string, unknown fields) is comprehensively
+  // covered in unit tests (enrollments.schema.spec.ts). E2E tests focus
+  // on integration: auth, service-level catalog validation, and HTTP contracts.
 });

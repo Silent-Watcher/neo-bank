@@ -63,6 +63,7 @@ import {
   SwaggerSubmitOccupation,
   SwaggerSubmitVideoVerification,
   SwaggerGetEnrollmentProgress,
+  SwaggerGetOccupationCatalog,
 } from './enrollments.swagger.js';
 
 @ApiTags('enrollments')
@@ -290,14 +291,18 @@ export class EnrollmentsController {
     @Body(new ZodValidationPipe(occupationStepSchema)) body: OccupationStepBody,
   ): Promise<StepSubmissionResponse> {
     const enrollmentId = this.assertOwnership(publicId);
-    return this.enrollmentsService.submitStep(
-      enrollmentId,
-      'OCCUPATION',
-      new Date(),
-      (enrollment) => {
-        enrollment.occupation = body.occupation;
-      },
-    );
+    return this.enrollmentsService.submitOccupation(enrollmentId, body.occupation);
+  }
+
+  @Get('occupations')
+  @UseGuards(EnrollmentAuthGuard)
+  @RequireEnrollmentScope('enrollment:advance')
+  @Throttle({ short: EnrollmentsController.STEP_RATE_LIMIT })
+  @Header('Cache-Control', 'no-store')
+  @HttpCode(HttpStatus.OK)
+  @SwaggerGetOccupationCatalog()
+  async getOccupationCatalog(): Promise<{ title: string; category: string }[]> {
+    return this.enrollmentsService.getOccupationCatalog();
   }
 
   @Post(':publicId/step/video-verification')

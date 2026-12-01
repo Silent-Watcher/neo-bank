@@ -365,15 +365,26 @@ access token with the `enrollment:advance` scope and a path `publicId` that
 matches the authenticated enrollment.
 
 - **Request body** (JSON): `{ "occupation": "دانشجو" }`
-  - `occupation` — string, max 100 characters (free text per developer
-    decision). Unknown fields are rejected (strict object).
+  - `occupation` — string, max 100 characters. **Must be an exact title
+    from the approved occupation catalog** (returned by `GET /api/v1/enrollments/occupations`).
+    Unknown fields are rejected (strict object).
 - **Response `200`** — envelope, `data`: `{ publicId, status, currentStep,
   expiresAt }` (advances to `VIDEO_VERIFICATION`).
 - **Errors** — `400` Problem Details with localized validation message
-  ("The provided occupation is invalid." / «شغل واردشده معتبر نیست.»);
+  ("The provided occupation is invalid." / «شغل واردشده معتبر نیست.» for
+  schema violations; "The occupation must be one of the approved titles from the catalog."
+  / «شغل باید یکی از عناوین تاییدشده در کاتالوگ باشد.» for catalog mismatches);
   `401` missing/invalid token; `403` scope or ownership mismatch; `409`
   step not allowed; `410` enrollment expired; `429` per-IP throttle
   (20 requests/120 s).
+
+### GET `/api/v1/enrollments/occupations`
+
+Returns the full occupation catalog. Requires a Bearer enrollment
+access token with the `enrollment:advance` scope.
+
+- **Response `200`** — array of occupation objects: `[{ "title": string, "category": string }, ...]` (22 entries, ordered by title).
+- **Errors** — `401` missing/invalid token; `403` scope mismatch; `429` per-IP throttle (20 requests/120 s).
 
 ### POST `/api/v1/enrollments/:publicId/step/video-verification`
 

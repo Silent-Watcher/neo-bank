@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { BaseEntity } from '#database/base.entity.js';
 import { Enrollment } from '#modules/enrollments/entities/enrollment.entity.js';
+import { Occupation } from '#modules/enrollments/entities/occupation.entity.js';
 import { ENROLLMENT_SCHEMA_CONSTRAINT_NAMES } from '#modules/enrollments/enrollments.enums.js';
 import { Migration20261116181139 } from '#database/migrations/Migration20261116181139.js';
 import { Migration20261122000737 } from '#database/migrations/Migration20261122000737.js';
@@ -14,6 +15,7 @@ import { Migration20261122011051 } from '#database/migrations/Migration202611220
 import { Migration20261124182507 } from '#database/migrations/Migration20261124182507.js';
 import { Migration20261125220000 } from '#database/migrations/Migration20261125220000.js';
 import { Migration20261201023443 } from '#database/migrations/Migration20261201023443.js';
+import { Migration20261201041249 } from '#database/migrations/Migration20261201041249.js';
 
 import { startTestPostgres } from './testcontainers.js';
 import type { TestPostgres } from './testcontainers.js';
@@ -39,6 +41,7 @@ const MIGRATIONS_LIST = [
   { name: 'Migration20261124182507', class: Migration20261124182507 },
   { name: 'Migration20261125220000', class: Migration20261125220000 },
   { name: 'Migration20261201023443', class: Migration20261201023443 },
+  { name: 'Migration20261201041249', class: Migration20261201041249 },
 ];
 
 beforeAll(async () => {
@@ -47,7 +50,7 @@ beforeAll(async () => {
     driver: PostgreSqlDriver,
     clientUrl: databaseUrl,
     metadataProvider: ReflectMetadataProvider,
-    entities: [BaseEntity, Enrollment],
+    entities: [BaseEntity, Enrollment, Occupation],
     // Snapshot generation is disabled: the replay owns no snapshot, and
     // without a migrations path the Migrator would write `.snapshot-<db>`
     // relative to the CWD on every run — the CLI owns the real snapshot
@@ -126,6 +129,7 @@ describe('Migration replay parity', () => {
         'username',
         'password_hash',
         'occupation',
+        'occupation_id',
         'video_key',
       ].sort(),
     );

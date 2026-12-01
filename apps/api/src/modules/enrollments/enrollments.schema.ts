@@ -249,12 +249,29 @@ export const passwordStepSchema = z
   .strict();
 export type PasswordStepBody = z.infer<typeof passwordStepSchema>;
 
-// Occupation: free text, max 100 chars.
+// ---- Occupation Catalog (ADR-052) ----
+// The occupation catalog is seeded in PostgreSQL (Migration20261201041249).
+// The database is the single source of truth; the application keeps no
+// hardcoded copy of the catalog. The schema only validates that the input
+// is a non-empty string (after trimming) within the length contract. The
+// service resolves the exact title against the `occupations.title` column
+// and rejects titles not found in the catalog.
+
+// Occupation: client must send the exact title from the catalog.
+// The backend resolves the title to the internal occupation_id FK.
+const canonicalOccupationSchema = z
+  .string()
+  .transform((value) => value.trim())
+  .pipe(
+    z
+      .string()
+      .min(1, i18nIssueMessage('validation.occupation'))
+      .max(ENROLLMENT_STEP_FIELD_MAX_LENGTHS.occupation, i18nIssueMessage('validation.occupation')),
+  );
+
 export const occupationStepSchema = z
   .object({
-    occupation: z
-      .string()
-      .max(ENROLLMENT_STEP_FIELD_MAX_LENGTHS.occupation, i18nIssueMessage('validation.occupation')),
+    occupation: canonicalOccupationSchema,
   })
   .strict();
 export type OccupationStepBody = z.infer<typeof occupationStepSchema>;
