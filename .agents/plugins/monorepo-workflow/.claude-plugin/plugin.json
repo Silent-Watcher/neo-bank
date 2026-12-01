@@ -1,13 +1,14 @@
 {
   "name": "monorepo-workflow",
-  "version": "0.2.0",
-  "description": "Project multi-agent development workflow: project-explorer, code-reviewer, code-security-analyzer, migration-reviewer and documentation-writer subagents, with session-start and documentation-write-guard hooks.",
+  "version": "0.3.0",
+  "description": "Project multi-agent development workflow: project-explorer, code-reviewer, code-security-analyzer, migration-reviewer, database-query-reviewer and documentation-writer subagents, with session-start and documentation-write-guard hooks.",
   "author": {
     "name": "neo-bank"
   },
   "agents": [
     "./agents/code-reviewer.md",
     "./agents/code-security-analyzer.md",
+    "./agents/database-query-reviewer.md",
     "./agents/documentation-writer.md",
     "./agents/migration-reviewer.md",
     "./agents/project-explorer.md"
