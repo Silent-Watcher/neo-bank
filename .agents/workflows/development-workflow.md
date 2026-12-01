@@ -31,6 +31,14 @@ all work (feature records, ADRs, commits) live in root `AGENTS.md`.
    independent of the Phase 3 gate; required corrections are made through
    new forward migrations, never by editing the reviewed file, and a
    corrective migration is reviewed again.
+6. When the task introduces or materially modifies application-level
+   database access (new queries, changed projections/filters/joins/pagination),
+   invoke `database-query-reviewer` to review the query patterns against
+   `docs/database-queries.md` and the actual implementation. Its verdict is
+   independent of the other gates. It must not be invoked for every unrelated
+   documentation or frontend-only change. Index changes it recommends require
+   explicit developer approval, a new forward migration, and a
+   `migration-reviewer` pass before implementation.
 
 ## Phase 3 — Code Review
 

@@ -735,6 +735,13 @@ Available subagents:
 - `migration-reviewer` — read-only independent database migration judge
   (ADR-033); statuses `APPROVED` / `APPROVED_WITH_SUGGESTIONS` /
   `CHANGES_REQUIRED`.
+- `database-query-reviewer` — read-only independent database query judge;
+  reviews application-level query patterns against `docs/database-queries.md`;
+  statuses `QUERY_REVIEW_APPROVED` / `QUERY_REVIEW_APPROVED_WITH_SUGGESTIONS` /
+  `QUERY_REVIEW_CHANGES_REQUIRED`. Invoke whenever a task introduces or
+  materially modifies application-level database access; index
+  recommendations require explicit developer approval and a new forward
+  migration before implementation.
 - `documentation-writer` — documentation-only writes (enforced by hook where
   the platform supports it, otherwise returns ready-to-apply patches).
 
