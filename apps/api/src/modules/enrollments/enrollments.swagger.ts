@@ -20,7 +20,7 @@ import {
   usernameStepJsonSchema,
   passwordStepJsonSchema,
   occupationStepJsonSchema,
-  videoVerificationStepJsonSchema,
+  videoUploadIntentJsonSchema,
   stepSubmissionResponseSchema,
 } from './enrollments.schema.js';
 
@@ -624,63 +624,183 @@ export function SwaggerGetEnrollmentProgress() {
   );
 }
 
-export function SwaggerSubmitVideoVerification() {
+export function SwaggerCreateEnrollmentVideoChallenge() {
   return applyDecorators(
     ApiBearerAuth('EnrollmentToken'),
     ApiOperation({
-      summary: 'Submit video verification step (completes the form)',
+      summary: 'Create or retrieve the active video challenge',
       description:
-        'Completes the enrollment form. No client payload — the server records the video storage reference (videoKey) from the upload flow (deferred). On success the enrollment transitions to PENDING_REVIEW with currentStep = COMPLETED. Requires a valid enrollment access token with the `enrollment:advance` scope.',
+        'Returns the active five-minute spoken challenge or creates one. Challenges are limited to five per Enrollment in a rolling hour. An active upload Intent prevents challenge replacement. This does not complete Enrollment.',
     }),
+    ApiHeader({ name: 'Idempotency-Key', required: true, schema: { type: 'string' } }),
     ApiParam({
       name: 'publicId',
       type: 'string',
       format: 'uuid',
       description: 'The enrollment public identifier returned from verify.',
     }),
-    ApiBody({
-      schema: videoVerificationStepJsonSchema,
-      description: 'Empty body — video upload and storage reference recording are deferred.',
-    }),
     ApiOkResponse({
-      description:
-        'Form completed; enrollment moved to PENDING_REVIEW with currentStep = COMPLETED.',
-      schema: stepSubmissionResponseSchema,
+      description: 'Active challenge returned; standard success envelope.',
+      schema: successEnvelopeSchema({
+        type: 'object',
+        properties: {
+          challengeId: { type: 'string', format: 'uuid' },
+          code: { type: 'string', pattern: '^[0-9]{4}$' },
+          statement: { type: 'string' },
+          expiresAt: { type: 'string', format: 'date-time' },
+        },
+        required: ['challengeId', 'code', 'statement', 'expiresAt'],
+      }),
     }),
     ApiBadRequestResponse({
-      description: 'Validation failed; served as RFC 9457 Problem Details.',
+      description: 'Missing or invalid Idempotency-Key. Served as Problem Details.',
       schema: problemDetailsSchema,
     }),
     ApiResponse({
       status: HttpStatus.UNAUTHORIZED,
-      description:
-        'Missing, invalid, or expired enrollment access token. Served as RFC 9457 Problem Details.',
+      description: 'Invalid or missing enrollment access token.',
       schema: problemDetailsSchema,
     }),
     ApiResponse({
       status: HttpStatus.FORBIDDEN,
-      description:
-        'Token lacks the required `enrollment:advance` scope or publicId does not match the authenticated enrollment.',
+      description: 'Insufficient scope or Enrollment ownership mismatch.',
       schema: problemDetailsSchema,
     }),
     ApiResponse({
       status: HttpStatus.CONFLICT,
-      description: 'Step not allowed in current state. Served as RFC 9457 Problem Details.',
-      schema: problemDetailsSchema,
-    }),
-    ApiResponse({
-      status: HttpStatus.GONE,
-      description: 'Enrollment has expired. Served as RFC 9457 Problem Details.',
-      schema: problemDetailsSchema,
-    }),
-    ApiResponse({
-      status: HttpStatus.NOT_FOUND,
-      description: 'Enrollment not found.',
+      description: 'An active upload Intent exists.',
       schema: problemDetailsSchema,
     }),
     ApiResponse({
       status: HttpStatus.TOO_MANY_REQUESTS,
-      description: 'Per-IP rate limit exceeded.',
+      description: 'Challenge quota exceeded; Retry-After is returned.',
+      schema: problemDetailsSchema,
+    }),
+  );
+}
+
+export function SwaggerCreateEnrollmentVideoUploadIntent() {
+  return applyDecorators(
+    ApiBearerAuth('EnrollmentToken'),
+    ApiOperation({
+      summary: 'Create or resume a direct video upload',
+      description:
+        'Creates one backend-owned staging Intent and returns a short-lived S3 Presigned POST. The API never receives the video body.',
+    }),
+    ApiHeader({ name: 'Idempotency-Key', required: true, schema: { type: 'string' } }),
+    ApiParam({ name: 'publicId', type: 'string', format: 'uuid' }),
+    ApiParam({ name: 'challengePublicId', type: 'string', format: 'uuid' }),
+    ApiBody({ schema: videoUploadIntentJsonSchema }),
+    ApiOkResponse({
+      description: 'Presigned upload form and Intent status.',
+      schema: successEnvelopeSchema({
+        type: 'object',
+        properties: {
+          uploadIntentId: { type: 'string', format: 'uuid' },
+          status: { type: 'string', enum: ['PENDING'] },
+          upload: {
+            type: 'object',
+            properties: {
+              url: { type: 'string', format: 'uri' },
+              fields: { type: 'object', additionalProperties: { type: 'string' } },
+            },
+            required: ['url', 'fields'],
+          },
+          expiresAt: { type: 'string', format: 'date-time' },
+          maxUploadSizeBytes: { type: 'integer' },
+        },
+        required: ['uploadIntentId', 'status', 'upload', 'expiresAt', 'maxUploadSizeBytes'],
+      }),
+    }),
+    ApiBadRequestResponse({
+      description: 'Invalid content type, size, or Idempotency-Key.',
+      schema: problemDetailsSchema,
+    }),
+    ApiResponse({
+      status: HttpStatus.UNAUTHORIZED,
+      description: 'Invalid or missing enrollment access token.',
+      schema: problemDetailsSchema,
+    }),
+    ApiResponse({
+      status: HttpStatus.FORBIDDEN,
+      description: 'Insufficient scope or Enrollment ownership mismatch.',
+      schema: problemDetailsSchema,
+    }),
+    ApiResponse({
+      status: HttpStatus.CONFLICT,
+      description: 'Challenge is unavailable or another upload is active.',
+      schema: problemDetailsSchema,
+    }),
+    ApiResponse({
+      status: HttpStatus.GONE,
+      description: 'Challenge has expired.',
+      schema: problemDetailsSchema,
+    }),
+    ApiResponse({
+      status: HttpStatus.TOO_MANY_REQUESTS,
+      description: 'Upload attempt quota exceeded.',
+      schema: problemDetailsSchema,
+    }),
+    ApiResponse({
+      status: HttpStatus.SERVICE_UNAVAILABLE,
+      description: 'Storage credentials or Silo are unavailable.',
+      schema: problemDetailsSchema,
+    }),
+  );
+}
+
+export function SwaggerFinalizeEnrollmentVideoUpload() {
+  return applyDecorators(
+    ApiBearerAuth('EnrollmentToken'),
+    ApiOperation({
+      summary: 'Validate and finalize an Enrollment video upload',
+      description:
+        'Checks the staging object, downloads it through a bounded stream, validates container and stream metadata with FFprobe, conditionally copies it to the final prefix, then commits the Enrollment step under a fenced processing lease.',
+    }),
+    ApiHeader({ name: 'Idempotency-Key', required: true, schema: { type: 'string' } }),
+    ApiParam({ name: 'publicId', type: 'string', format: 'uuid' }),
+    ApiParam({ name: 'uploadIntentPublicId', type: 'string', format: 'uuid' }),
+    ApiOkResponse({
+      description: 'Video verified and Enrollment moved to review.',
+      schema: successEnvelopeSchema({
+        type: 'object',
+        properties: {
+          publicId: { type: 'string', format: 'uuid' },
+          status: { type: 'string' },
+          currentStep: { type: 'string' },
+          expiresAt: { type: 'string', format: 'date-time' },
+        },
+        required: ['publicId', 'status', 'currentStep', 'expiresAt'],
+      }),
+    }),
+    ApiResponse({
+      status: HttpStatus.UNAUTHORIZED,
+      description: 'Invalid or missing enrollment access token.',
+      schema: problemDetailsSchema,
+    }),
+    ApiResponse({
+      status: HttpStatus.FORBIDDEN,
+      description: 'Insufficient scope or Enrollment ownership mismatch.',
+      schema: problemDetailsSchema,
+    }),
+    ApiResponse({
+      status: HttpStatus.CONFLICT,
+      description: 'Intent is being processed, or the processing lease was lost.',
+      schema: problemDetailsSchema,
+    }),
+    ApiResponse({
+      status: HttpStatus.GONE,
+      description: 'Upload Intent has expired.',
+      schema: problemDetailsSchema,
+    }),
+    ApiResponse({
+      status: HttpStatus.UNPROCESSABLE_ENTITY,
+      description: 'Uploaded media failed validation.',
+      schema: problemDetailsSchema,
+    }),
+    ApiResponse({
+      status: HttpStatus.SERVICE_UNAVAILABLE,
+      description: 'Storage or FFprobe is unavailable; retry after Retry-After.',
       schema: problemDetailsSchema,
     }),
   );

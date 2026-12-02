@@ -65,13 +65,31 @@ describe('Swagger (e2e)', () => {
       '/api/v1/enrollments/{publicId}/step/password',
       '/api/v1/enrollments/{publicId}/step/referral-code',
       '/api/v1/enrollments/{publicId}/step/username',
-      '/api/v1/enrollments/{publicId}/step/video-verification',
+      '/api/v1/enrollments/{publicId}/video-verification/challenges',
+      '/api/v1/enrollments/{publicId}/video-verification/challenges/{challengePublicId}/upload-intent',
+      '/api/v1/enrollments/{publicId}/video-verification/upload-intents/{uploadIntentPublicId}/finalize',
       '/health',
       '/health/ready',
       '/problems/application-error',
     ]);
     expect(json.body.paths['/api/v1/enrollments/challenge'].post).toBeDefined();
     expect(json.body.paths['/api/v1/enrollments/verify'].post).toBeDefined();
+    expect(
+      json.body.paths['/api/v1/enrollments/{publicId}/video-verification/challenges'].post,
+    ).toBeDefined();
+    expect(
+      json.body.paths[
+        '/api/v1/enrollments/{publicId}/video-verification/challenges/{challengePublicId}/upload-intent'
+      ].post,
+    ).toBeDefined();
+    expect(
+      json.body.paths[
+        '/api/v1/enrollments/{publicId}/video-verification/upload-intents/{uploadIntentPublicId}/finalize'
+      ].post,
+    ).toBeDefined();
+    expect(
+      json.body.paths['/api/v1/enrollments/{publicId}/step/video-verification'],
+    ).toBeUndefined();
     expect(json.body.paths['/api/v1'].get).toBeDefined();
     expect(json.body.paths['/health'].get).toBeDefined();
     expect(json.body.paths['/health/ready'].get).toBeDefined();
