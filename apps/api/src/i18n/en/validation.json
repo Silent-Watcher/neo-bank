@@ -14,5 +14,7 @@
   },
   "occupation": "The provided occupation is invalid.",
   "occupationNotInCatalog": "The occupation must be one of the approved titles from the catalog.",
-  "invalid_type": "Expected {expected}, but received {received}."
+  "invalid_type": "Expected {expected}, but received {received}.",
+  "videoContentType": "Only video/webm and video/mp4 are supported.",
+  "videoSize": "Video size must be an integer from 1 to 20971520 bytes."
 }

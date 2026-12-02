@@ -14,5 +14,7 @@
   },
   "occupation": "شغل واردشده معتبر نیست.",
   "occupationNotInCatalog": "شغل باید یکی از عناوین تاییدشده در کاتالوگ باشد.",
-  "invalid_type": "{expected} انتظار می‌رفت، اما {received} دریافت شد."
+  "invalid_type": "{expected} انتظار می‌رفت، اما {received} دریافت شد.",
+  "videoContentType": "فقط قالب‌های video/webm و video/mp4 پشتیبانی می‌شوند.",
+  "videoSize": "اندازه ویدئو باید عددی صحیح بین 1 و 20971520 بایت باشد."
 }

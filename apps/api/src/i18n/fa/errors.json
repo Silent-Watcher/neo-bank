@@ -4,6 +4,11 @@
     "enrollmentExpired": "ثبت‌نام منقضی شده",
     "enrollmentSessionLimitExceeded": "محدودیت جلسه نشست به حد خود رسیده",
     "enrollmentStepNotAllowed": "ارسال گام مجاز نیست",
+    "enrollmentVideoChallengeExpired": "چالش ویدئویی منقضی شده است",
+    "enrollmentVideoChallengeQuotaExceeded": "محدودیت چالش ویدئویی به پایان رسیده است",
+    "enrollmentVideoIntentConflict": "بارگذاری ویدئو از قبل فعال است",
+    "enrollmentVideoIntentQuotaExceeded": "محدودیت دفعات بارگذاری ویدئو به پایان رسیده است",
+    "enrollmentVideoNotReady": "بارگذاری تأیید ویدئویی برای این عملیات آماده نیست",
     "enrollmentTokenExpired": "توکن منقضی شده",
     "enrollmentTokenInvalid": "توکن نامعتبر",
     "enrollmentScopeInsufficient": "محدوده توکن ناکافی است",
@@ -36,7 +41,12 @@
     "enrollmentScopeInsufficient": "توکن دسترسی ثبت‌نام محدوده‌ی لازم برای این عملیات را ندارد.",
     "unauthorized": "شناسه‌های احراز هویت نامعتبر یا گم‌شده.",
     "forbidden": "شما اجازه دسترسی به این منبع را ندارید.",
-    "serviceUnavailable": "سرویس موقتاً در دسترس نیست. لطفاً بعداً دوباره تلاش کنید."
+    "serviceUnavailable": "سرویس موقتاً در دسترس نیست. لطفاً بعداً دوباره تلاش کنید.",
+    "enrollmentVideoChallengeQuotaExceeded": "محدودیت چالش ویدئویی به پایان رسیده است. پس از زمان درج‌شده در سربرگ Retry-After دوباره تلاش کنید.",
+    "enrollmentVideoIntentConflict": "یک بارگذاری ویدئو برای این ثبت‌نام از قبل فعال است.",
+    "enrollmentVideoIntentQuotaExceeded": "محدودیت دفعات بارگذاری ویدئو به پایان رسیده است.",
+    "enrollmentVideoNotReady": "بارگذاری تأیید ویدئویی برای این عملیات آماده نیست.",
+    "enrollmentVideoChallengeExpired": "چالش ویدئویی منقضی شده است. یک چالش جدید درخواست کنید."
   },
   "status": {
     "badRequest": "درخواست نامعتبر",

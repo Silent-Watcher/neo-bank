@@ -4,6 +4,11 @@
     "enrollmentExpired": "Enrollment Expired",
     "enrollmentSessionLimitExceeded": "Session Limit Exceeded",
     "enrollmentStepNotAllowed": "Enrollment Step Not Allowed",
+    "enrollmentVideoChallengeExpired": "Video Challenge Expired",
+    "enrollmentVideoChallengeQuotaExceeded": "Video Challenge Limit Reached",
+    "enrollmentVideoIntentConflict": "Video Upload Already Active",
+    "enrollmentVideoIntentQuotaExceeded": "Video Upload Limit Reached",
+    "enrollmentVideoNotReady": "Video Verification Not Ready",
     "enrollmentTokenExpired": "Token Expired",
     "enrollmentTokenInvalid": "Invalid Token",
     "enrollmentScopeInsufficient": "Insufficient Scope",
@@ -36,7 +41,12 @@
     "enrollmentScopeInsufficient": "The enrollment access token does not have the required scope for this operation.",
     "unauthorized": "Invalid or missing authentication credentials.",
     "forbidden": "You do not have permission to access this resource.",
-    "serviceUnavailable": "The service is temporarily unavailable. Please retry later."
+    "serviceUnavailable": "The service is temporarily unavailable. Please retry later.",
+    "enrollmentVideoChallengeQuotaExceeded": "The video challenge limit is reached. Retry after the time in the Retry-After header.",
+    "enrollmentVideoIntentConflict": "A video upload is already active for this Enrollment.",
+    "enrollmentVideoIntentQuotaExceeded": "The video upload attempt limit is reached.",
+    "enrollmentVideoNotReady": "The video verification upload is not ready for this operation.",
+    "enrollmentVideoChallengeExpired": "The video challenge has expired. Request a new challenge."
   },
   "status": {
     "badRequest": "Bad Request",
