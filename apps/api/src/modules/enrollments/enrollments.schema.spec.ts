@@ -9,8 +9,9 @@ import {
   passwordStepSchema,
   referralCodeStepSchema,
   usernameStepSchema,
-  videoVerificationStepSchema,
   verifyRequestSchema,
+  videoUploadIntentSchema,
+  videoPublicIdSchema,
 } from './enrollments.schema.js';
 
 // Parses with the request schema, failing the test when the schema rejects.
@@ -30,6 +31,41 @@ function parseIssues(schema: ZodType, input: unknown): string[] {
   }
   return result.error.issues.map((issue) => issue.message);
 }
+
+describe('videoUploadIntentSchema', () => {
+  it('accepts supported MIME types and bounded integer sizes only', () => {
+    expect(
+      parseValid(videoUploadIntentSchema, { contentType: 'video/webm', sizeBytes: 1 }),
+    ).toEqual({
+      contentType: 'video/webm',
+      sizeBytes: 1,
+    });
+    expect(
+      parseIssues(videoUploadIntentSchema, { contentType: 'video/quicktime', sizeBytes: 1 }),
+    ).toHaveLength(1);
+    expect(
+      parseIssues(videoUploadIntentSchema, { contentType: 'video/mp4', sizeBytes: 0 }),
+    ).toHaveLength(1);
+    expect(
+      parseIssues(videoUploadIntentSchema, {
+        contentType: 'video/mp4',
+        sizeBytes: 20 * 1024 * 1024 + 1,
+      }),
+    ).toHaveLength(1);
+    expect(
+      parseIssues(videoUploadIntentSchema, { contentType: 'video/mp4', sizeBytes: 1.5 }),
+    ).toHaveLength(1);
+  });
+});
+
+describe('videoPublicIdSchema', () => {
+  it('accepts UUIDs and rejects malformed route identifiers', () => {
+    expect(videoPublicIdSchema.safeParse('018f4b2e-7c0a-7d3f-a5b9-1e2c3d4f5a6b').success).toBe(
+      true,
+    );
+    expect(videoPublicIdSchema.safeParse('not-a-uuid').success).toBe(false);
+  });
+});
 
 describe('challengeRequestSchema', () => {
   it('accepts a canonical Iranian mobile number unchanged', () => {
@@ -598,7 +634,5 @@ describe('strict object contracts', () => {
       expect(issues).toEqual(expect.arrayContaining([expect.stringContaining('isAdmin')]));
       expect(issues).toEqual(expect.arrayContaining([expect.stringContaining('Unrecognized')]));
     }
-    expect(parseIssues(videoVerificationStepSchema, { videoKey: 'x' })).toHaveLength(1);
-    expect(parseValid(videoVerificationStepSchema, {})).toEqual({});
   });
 });

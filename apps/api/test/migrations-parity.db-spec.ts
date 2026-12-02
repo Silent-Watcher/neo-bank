@@ -8,6 +8,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { BaseEntity } from '#database/base.entity.js';
 import { Enrollment } from '#modules/enrollments/entities/enrollment.entity.js';
 import { Occupation } from '#modules/enrollments/entities/occupation.entity.js';
+import { EnrollmentVideoChallenge } from '#modules/enrollments/entities/enrollment-video-challenge.entity.js';
+import { EnrollmentVideoUploadIntent } from '#modules/enrollments/entities/enrollment-video-upload-intent.entity.js';
 import { ENROLLMENT_SCHEMA_CONSTRAINT_NAMES } from '#modules/enrollments/enrollments.enums.js';
 import { Migration20261116181139 } from '#database/migrations/Migration20261116181139.js';
 import { Migration20261122000737 } from '#database/migrations/Migration20261122000737.js';
@@ -16,6 +18,7 @@ import { Migration20261124182507 } from '#database/migrations/Migration202611241
 import { Migration20261125220000 } from '#database/migrations/Migration20261125220000.js';
 import { Migration20261201023443 } from '#database/migrations/Migration20261201023443.js';
 import { Migration20261201041249 } from '#database/migrations/Migration20261201041249.js';
+import { Migration20261202002610 } from '#database/migrations/Migration20261202002610.js';
 
 import { startTestPostgres } from './testcontainers.js';
 import type { TestPostgres } from './testcontainers.js';
@@ -42,6 +45,7 @@ const MIGRATIONS_LIST = [
   { name: 'Migration20261125220000', class: Migration20261125220000 },
   { name: 'Migration20261201023443', class: Migration20261201023443 },
   { name: 'Migration20261201041249', class: Migration20261201041249 },
+  { name: 'Migration20261202002610', class: Migration20261202002610 },
 ];
 
 beforeAll(async () => {
@@ -50,7 +54,13 @@ beforeAll(async () => {
     driver: PostgreSqlDriver,
     clientUrl: databaseUrl,
     metadataProvider: ReflectMetadataProvider,
-    entities: [BaseEntity, Enrollment, Occupation],
+    entities: [
+      BaseEntity,
+      Enrollment,
+      Occupation,
+      EnrollmentVideoChallenge,
+      EnrollmentVideoUploadIntent,
+    ],
     // Snapshot generation is disabled: the replay owns no snapshot, and
     // without a migrations path the Migrator would write `.snapshot-<db>`
     // relative to the CWD on every run — the CLI owns the real snapshot
@@ -61,8 +71,8 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await orm.close(true);
-  await postgres.stop();
+  if (orm !== undefined) await orm.close(true);
+  if (postgres !== undefined) await postgres.stop();
 });
 
 describe('Migration replay parity', () => {

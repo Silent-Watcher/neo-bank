@@ -12,6 +12,8 @@ import {
   DATABASE_POOL_MAX_DEFAULT,
 } from '#database/mikro-orm.options.js';
 import { Enrollment } from '#modules/enrollments/entities/enrollment.entity.js';
+import { EnrollmentVideoChallenge } from '#modules/enrollments/entities/enrollment-video-challenge.entity.js';
+import { EnrollmentVideoUploadIntent } from '#modules/enrollments/entities/enrollment-video-upload-intent.entity.js';
 import { Occupation } from '#modules/enrollments/entities/occupation.entity.js';
 import { runWithActorContext } from '#src/shared/actor-context/actor-context.js';
 
@@ -26,7 +28,7 @@ import { startTestPostgres, type TestPostgres } from './testcontainers.js';
 // env/.env.db-test, so the throttler storage is swapped for the official
 // in-memory service — probe routes must not depend on Redis here.
 
-let postgres: TestPostgres;
+let postgres: TestPostgres | undefined;
 let databaseUrl: string;
 
 beforeAll(async () => {
@@ -37,7 +39,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await postgres.stop();
+  await postgres?.stop();
 });
 
 function createProbeApp(): Promise<NestNodeApplication> {
@@ -60,7 +62,14 @@ function createProbeApp(): Promise<NestNodeApplication> {
       builder.overrideProvider(MIKRO_ORM_MODULE_OPTIONS).useValue({
         driver: PostgreSqlDriver,
         ...buildRuntimeMikroOrmOptions(databaseUrl, DATABASE_POOL_MAX_DEFAULT),
-        entities: [BaseEntity, TestArticle, Enrollment, Occupation],
+        entities: [
+          BaseEntity,
+          TestArticle,
+          Enrollment,
+          EnrollmentVideoChallenge,
+          EnrollmentVideoUploadIntent,
+          Occupation,
+        ],
         autoLoadEntities: false,
       });
       // Probe routes are guarded by the global throttler, which would
