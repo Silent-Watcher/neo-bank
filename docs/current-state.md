@@ -1,16 +1,15 @@
 # Current Development State
 
-Snapshot of what exists in the repository. Last verified: 2026-12-01.
+Snapshot of what exists in the repository. Last verified: 2026-12-02.
 Legend: **Implemented** / **Partial** / **Planned** / **Unknown**.
 
 ## Maturity
 
 Early-stage pre-product. The backend has real infrastructure (config, logging,
-error contracts, request IDs, a Redis integration module, a PostgreSQL
-persistence layer) and one small feature; both frontends are untouched
-framework scaffolds. No auth, no deployment setup; the persistence layer has
-its shared entity base plus the first feature entity (`Enrollment`, table
-`enrollments`).
+error contracts, request IDs, Redis, PostgreSQL, and a development-only Silo
+service) and a partially implemented Enrollment workflow. Enrollment tokens
+protect the current step endpoints. The web and admin applications remain
+framework scaffolds; production deployment is not configured.
 
 ## Applications
 
@@ -49,7 +48,8 @@ its shared entity base plus the first feature entity (`Enrollment`, table
   `MOCKSERVER_HOST_URL`, `MOCKSERVER_DOCKER_URL`, `LOG_PRETTY`,
   `MEMORY_PROTECTION_ENABLED`, `MEMORY_PROTECTION_MAX_RSS_MB`,
   `MEMORY_PROTECTION_RECOVERY_RSS_MB`, `MEMORY_PROTECTION_SAMPLE_INTERVAL_MS`,
-  `MEMORY_PROTECTION_STABLE_SAMPLES`.
+  `MEMORY_PROTECTION_STABLE_SAMPLES`, `VIDEO_STORAGE_ACCESS_KEY_ID`,
+  `VIDEO_STORAGE_SECRET_ACCESS_KEY`, `FFPROBE_PATH`.
 - Redis integration (ADR-012/013, black-hole resilience ADR-037): global
   `RedisModule` in `src/shared/redis/` with a single lazy ioredis 6 client
   (symbol token, `@InjectRedis()` escape hatch), `RedisService` application
@@ -70,6 +70,20 @@ its shared entity base plus the first feature entity (`Enrollment`, table
   cache and a 3 s probe deadline, so floods cannot produce one command per
   request. Consumers: enrollments OTP storage, global rate limiting, and the
   idempotency store (ADR-039).
+- Enrollment video verification (ADR-053/054, partial): the API issues
+  persisted four-digit spoken Challenges and bounded Upload Intents, returns
+  direct-to-Silo Presigned POST fields, and exposes authenticated finalization.
+  Finalization streams to a private temporary file, validates media metadata
+  with the pinned FFprobe build, uses an ETag-conditioned Silo copy, fences
+  workers with a database lease, and commits `Enrollment.videoKey` only with
+  successful Enrollment step completion. Silo is development-only in Compose;
+  Bucket, policy, account, CORS, and staging lifecycle setup is operator-owned
+  ([storage guide](./enrollment-video-storage.md)). Runtime compatibility is
+  unverified because Docker Hub currently returns HTTP 403 for the approved
+  image. Finalization timestamp precision and Silo integration tests remain
+  release gates. The web recording flow is not implemented; a dry-run-by-
+  default operator reconciliation CLI is available with separate privileged
+  credentials.
 - PostgreSQL persistence (ADR-027): global `DatabaseModule` in
   `src/shared/database/` with MikroORM v7 (7.2.9; `@mikro-orm/nestjs` 7.1.0,
   `PostgreSqlDriver`, `autoLoadEntities`) reading `DATABASE_URL` and
@@ -133,7 +147,7 @@ its shared entity base plus the first feature entity (`Enrollment`, table
   lands in Phase 6). Partial unique indexes on `national_code` and
   `username` (`WHERE <column> IS NOT NULL AND status <> 'EXPIRED'`) release
   those identifiers when an enrollment expires, with the same semantics as
-  the phone number. Three migrations are applied to the dev Compose
+  the phone number. Four migrations are applied to the dev Compose
   PostgreSQL: `Migration20261116181139` created the table,
   `Migration20261122000737` added the lifecycle columns and constraints,
   narrowed `phone_number` to `varchar(11)`, and created the
@@ -142,7 +156,10 @@ its shared entity base plus the first feature entity (`Enrollment`, table
   — enforces the one-non-expired-Enrollment-per-phone invariant (ADR-041),
   and `Migration20261122011051` added the ADR-042 step-data columns, their
   format/length CHECKs, and the national-code/username identifier-release
-  partial unique indexes.
+  partial unique indexes. `Migration20261201041249` adds the Occupation
+  catalog. `Migration20261202002610` adds video Challenge and Upload Intent
+  tables; it is present but unapplied pending database integration
+  verification.
 - Shared entity base and actor audit context (ADR-029): abstract `BaseEntity`
   (`src/shared/database/base.entity.ts`) inlined into every future entity —
   BIGINT `bigserial` id (TypeScript `string`, propagated `id > 0` check),
@@ -540,15 +557,15 @@ its shared entity base plus the first feature entity (`Enrollment`, table
 **Partial**
 
 - `enrollments` module: the OTP is generated, stored (120s TTL), and
-  verified atomically; the `Enrollment` entity carries the full ADR-041 core
+  verified atomically; enrollment step endpoints and video verification are
+  partially implemented as listed above. The `Enrollment` entity carries the full ADR-041 core
   schema (lifecycle columns and the one-active-per-phone invariant index)
   plus the ADR-042 step-data schema (identity, prose, birth-date, and
   password-hash columns with their CHECKs and identifier-release indexes),
   and its `enrollments` table exists (registered via `forFeature`); the
   module also carries the pure-domain `EnrollmentStateMachine` (legal
-  transition table, lazy expiration, typed step rejections), but no HTTP
-  endpoint invokes it yet and no flow writes rows yet — SMS delivery and
-  the registration flow after verification are planned.
+  transition table, lazy expiration, typed step rejections); OTP delivery by
+  SMS and the registration flow after verification remain planned.
 
 **Planned / Not started**
 
@@ -684,7 +701,8 @@ Per-app commands are listed in each `apps/<app>/ONBOARDING.md`.
 - Vitest resolves the API's `#` subpath aliases through
   `apps/api/test/subpath-import-aliases.ts`; new top-level `#` aliases must be
   added there as well as in `apps/api/package.json`.
-- No authentication exists yet: the actor-extraction seam
+- There is no banking identity authentication yet. Enrollment access tokens
+  authorize onboarding routes only; the actor-extraction seam
   (`resolveActorId` in `src/shared/actor-context/actor-context.module.ts`)
   resolves no identity, so the shared BaseEntity's
   audit columns (`createdBy`/`updatedBy`) are always `NULL` (system
@@ -695,6 +713,6 @@ Per-app commands are listed in each `apps/<app>/ONBOARDING.md`.
 
 All ADRs live in [DECISIONS.md](../DECISIONS.md). Status as of this snapshot:
 
-- **Accepted:** ADR-001 (Turborepo), ADR-002 (Fastify — superseded by ADR-032), ADR-003 (SWC), ADR-004 (@nestjs/config + Zod), ADR-005 (URI versioning), ADR-006 (1 MiB body limit), ADR-007 (`api` prefix), ADR-008/009 (Pino / nestjs-pino), ADR-010 (UUIDv4 request IDs), ADR-011 (envelope exclusions), ADR-012 (ioredis without a wrapper), ADR-013 (Redis module architecture), ADR-014 (Swagger/OpenAPI, development-only), ADR-015 (Global HTTP rate limiting with Redis-backed @nestjs/throttler), ADR-016 (Testcontainers for integration and e2e testing), ADR-017 (OTP verification attempt lockout for enrollment security), ADR-018 (HMAC-SHA-256 digest storage for enrollment OTPs), ADR-019 (OTP verification hardening — conditional attempt counting and challenge identity), ADR-020 (development Redis service migrated to Redis Stack with bundled Redis Insight), ADR-021 (bilingual internationalization en/fa via the official @nestjs/i18n), ADR-022 (centralized logging with Grafana Alloy, Loki, and Grafana), ADR-023 (project-level multi-agent development workflow for ZCode + Claude Code), ADR-024 (MockServer for development-time resilience testing), ADR-025 (managing the e2e Redis with Testcontainers — one shared container per run), ADR-026 (memory-based load shedding and health-aware readiness), ADR-027 (Use MikroORM v7 with PostgreSQL for Persistence), ADR-028 (pgAdmin 4 as the development-only PostgreSQL web UI), ADR-029 (Shared MikroORM BaseEntity with Actor Audit Context and Native Optimistic Locking), ADR-030 (UTC-First TIMESTAMPTZ Storage Policy), ADR-031 (Use nestjs-cls for the Application Actor Context), ADR-032 (Migrate the API HTTP Platform from Fastify to the NestJS NodeAdapter — supersedes ADR-002), ADR-033 (Immutable Migration Policy and Dedicated Migration Reviewer), ADR-034 (Database Connection Lifecycle Logging via the pg Pool), ADR-035 (Centralized Monorepo Test Orchestration, Parallel Execution, and Vitest Coverage via Turborepo), ADR-036 (Bounded, Coalesced Database Health Probes and Explicit PostgreSQL Pool Configuration), ADR-037 (Bounded Redis Commands, Black-Hole Recovery, and Coalesced Redis Health Probes), ADR-038 (Opt-In Conditional GET with RFC 9110 If-None-Match, Hardened ETag Generation, and a 304-Aware Response Envelope), ADR-039 (Redis-Backed Idempotency for the Enrollment Challenge with a Deferred Rate-Limit Enforcement Layer), ADR-040 (PostgreSQL 18 Upgrade for Native UUIDv7 Generation), ADR-041 (Enrollment Core Data Model — Canonical Phone Storage, the One-Active-Per-Phone Invariant, and a Database-Native UUIDv7 Public Identifier), ADR-042 (Enrollment Step Data Model — Canonical Identity Columns, Uniqueness with Expired Release, and Type Contracts), **ADR-043 (Adopt Argon2id for Password Hashing), ADR-044 (Choose node-argon2 Instead of Node.js Native Argon2), ADR-045 (Opaque Enrollment Access Tokens Instead of JWT), ADR-046 (No Logout Endpoint for the Initial Enrollment Flow), ADR-047 (Multiple Active Enrollment Tokens With a Five-Session Limit), ADR-048 (Enrollment Access Context Using AsyncLocalStorage / CLS), ADR-049 (Enrollment Full Name & National Code Canonicalization — Pure Normalizer Before Validation), **ADR-050 (Enrollment Birth Date, Referral Code, Password Canonicalization — Pure Normalizers Before Validation), ADR-051 (Enrollment Username Canonicalization — Pure Normalizer Before Validation), ADR-052 (Enrollment Occupation Catalog — Controlled Enumeration in PostgreSQL).**
+- **Accepted:** ADR-001 through ADR-054, including **ADR-053 (Enrollment Video Verification with Direct Silo Upload)** and **ADR-054 (Enrollment Video Dependencies and FFprobe Runtime)**.
 
 All architectural decisions are accepted and implemented. Do not build on rejected alternatives (e.g. do not introduce header versioning or a second logger).

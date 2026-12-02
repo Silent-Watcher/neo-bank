@@ -1,7 +1,7 @@
 # API Reference
 
 This is the human-readable reference of the Neo Bank HTTP API. The route
-inventory was extracted with `nestbruno` 0.7.0 (static analysis, 2026-12-01,
+inventory was extracted with `nestbruno` 0.7.0 (static analysis, 2026-12-02,
 `complete: true`, no diagnostics) and verified against the source. NestBruno
 extracts routes, parameters, and request-body field names; response shapes,
 error semantics, rate limits, and guards below come from the controllers,
@@ -64,7 +64,9 @@ All versioned endpoints follow the application-global contracts:
   200–299 is treated as a failed response, and with no body to display the
   HTTP reason phrase is shown instead). It is cosmetic: the response itself
   is RFC-compliant, as tools like curl and Postman show.
-- **Authentication** — none implemented yet.
+- **Enrollment authentication** — Enrollment step routes use opaque enrollment
+  access tokens and endpoint-specific scopes; this is not a banking identity
+  or general customer authentication system.
 - **Idempotency** (ADR-039) — endpoints decorated with `@Idempotent()` require
   an `Idempotency-Key` header (1–255 printable ASCII characters) identifying
   the logical operation. A missing or malformed key is rejected `400`
@@ -80,7 +82,8 @@ All versioned endpoints follow the application-global contracts:
 - **Rate limiting** (ADR-015) — per-IP: 10 requests/second (short) and
   100 requests/minute (long) on all non-exempt routes. Exceeding the limit
   yields `429 Too Many Requests` as Problem Details. Routes marked
-  `@DeferredRateLimit()` (currently the challenge endpoint, ADR-039) are
+  `@DeferredRateLimit()` (the OTP challenge and video idempotent routes,
+  ADR-039/053) are
   skipped by the global guard and re-enforced by a route-level interceptor
   that runs after the idempotency gate, so idempotent replays and in-flight
   duplicates never consume quota.
@@ -91,25 +94,28 @@ All versioned endpoints follow the application-global contracts:
 
 ## Endpoints
 
-| Method | Path                                                    | Controller              | Handler                   | Purpose                        |
-| ------ | ------------------------------------------------------- | ----------------------- | ------------------------- | ------------------------------ |
-| GET    | `/api/v1`                                               | `AppController`         | `getHello`                | Smoke-check greeting           |
-| POST   | `/api/v1/enrollments/challenge`                         | `EnrollmentsController` | `requestChallenge`        | Issue an enrollment OTP        |
-| POST   | `/api/v1/enrollments/verify`                            | `EnrollmentsController` | `verify`                  | Verify the OTP                 |
-| GET    | `/api/v1/enrollments/:publicId/progress`                | `EnrollmentsController` | `getProgress`             | Get enrollment progress        |
-| POST   | `/api/v1/enrollments/:publicId/step/national-code`      | `EnrollmentsController` | `submitNationalCode`      | Submit national code step      |
-| POST   | `/api/v1/enrollments/:publicId/step/full-name`          | `EnrollmentsController` | `submitFullName`          | Submit full name step          |
-| POST   | `/api/v1/enrollments/:publicId/step/birth-date`         | `EnrollmentsController` | `submitBirthDate`         | Submit birth date step         |
-| POST   | `/api/v1/enrollments/:publicId/step/referral-code`      | `EnrollmentsController` | `submitReferralCode`      | Submit referral code step      |
-| POST   | `/api/v1/enrollments/:publicId/step/username`           | `EnrollmentsController` | `submitUsername`          | Submit username step           |
-| POST   | `/api/v1/enrollments/:publicId/step/password`           | `EnrollmentsController` | `submitPassword`          | Submit password step           |
-| POST   | `/api/v1/enrollments/:publicId/step/occupation`         | `EnrollmentsController` | `submitOccupation`        | Submit occupation step         |
-| POST   | `/api/v1/enrollments/:publicId/step/video-verification` | `EnrollmentsController` | `submitVideoVerification` | Submit video verification step |
-| GET    | `/health`                                               | `HealthController`      | `check`                   | Liveness probe                 |
-| GET    | `/health/ready`                                         | `HealthController`      | `checkReady`              | Readiness probe                |
-| GET    | `/problems/application-error`                           | `ProblemsController`    | `applicationError`        | Problem Type page (HTML)       |
+| Method | Path                                                                                             | Controller              | Handler                            | Purpose                              |
+| ------ | ------------------------------------------------------------------------------------------------ | ----------------------- | ---------------------------------- | ------------------------------------ |
+| GET    | `/api/v1`                                                                                        | `AppController`         | `getHello`                         | Smoke-check greeting                 |
+| POST   | `/api/v1/enrollments/challenge`                                                                  | `EnrollmentsController` | `requestChallenge`                 | Issue an enrollment OTP              |
+| POST   | `/api/v1/enrollments/verify`                                                                     | `EnrollmentsController` | `verify`                           | Verify the OTP                       |
+| GET    | `/api/v1/enrollments/:publicId/progress`                                                         | `EnrollmentsController` | `getProgress`                      | Get enrollment progress              |
+| POST   | `/api/v1/enrollments/:publicId/step/national-code`                                               | `EnrollmentsController` | `submitNationalCode`               | Submit national code step            |
+| POST   | `/api/v1/enrollments/:publicId/step/full-name`                                                   | `EnrollmentsController` | `submitFullName`                   | Submit full name step                |
+| POST   | `/api/v1/enrollments/:publicId/step/birth-date`                                                  | `EnrollmentsController` | `submitBirthDate`                  | Submit birth date step               |
+| POST   | `/api/v1/enrollments/:publicId/step/referral-code`                                               | `EnrollmentsController` | `submitReferralCode`               | Submit referral code step            |
+| POST   | `/api/v1/enrollments/:publicId/step/username`                                                    | `EnrollmentsController` | `submitUsername`                   | Submit username step                 |
+| POST   | `/api/v1/enrollments/:publicId/step/password`                                                    | `EnrollmentsController` | `submitPassword`                   | Submit password step                 |
+| POST   | `/api/v1/enrollments/:publicId/step/occupation`                                                  | `EnrollmentsController` | `submitOccupation`                 | Submit occupation step               |
+| GET    | `/api/v1/enrollments/occupations`                                                                | `EnrollmentsController` | `getOccupationCatalog`             | List occupation catalog              |
+| POST   | `/api/v1/enrollments/:publicId/video-verification/challenges`                                    | `EnrollmentsController` | `createVideoVerificationChallenge` | Issue/reuse spoken video challenge   |
+| POST   | `/api/v1/enrollments/:publicId/video-verification/challenges/:challengePublicId/upload-intent`   | `EnrollmentsController` | `createVideoUploadIntent`          | Create/reuse direct-upload Intent    |
+| POST   | `/api/v1/enrollments/:publicId/video-verification/upload-intents/:uploadIntentPublicId/finalize` | `EnrollmentsController` | `finalizeVideoUpload`              | Validate and finalize uploaded video |
+| GET    | `/health`                                                                                        | `HealthController`      | `check`                            | Liveness probe                       |
+| GET    | `/health/ready`                                                                                  | `HealthController`      | `checkReady`                       | Readiness probe                      |
+| GET    | `/problems/application-error`                                                                    | `ProblemsController`    | `applicationError`                 | Problem Type page (HTML)             |
 
-Source inventory: `nestbruno routes --format json` (15 routes,
+Source inventory: `nestbruno routes --format json` (18 routes,
 `complete: true`, no diagnostics). Development only (`APP_ENV=development`):
 Swagger UI at `/docs`, documents at `/docs/json` and `/docs/yaml` (ADR-014) —
 these are not part of the production API surface.
@@ -386,19 +392,39 @@ access token with the `enrollment:advance` scope.
 - **Response `200`** — array of occupation objects: `[{ "title": string, "category": string }, ...]` (22 entries, ordered by title).
 - **Errors** — `401` missing/invalid token; `403` scope mismatch; `429` per-IP throttle (20 requests/120 s).
 
-### POST `/api/v1/enrollments/:publicId/step/video-verification`
+### Enrollment video verification
 
-Completes the enrollment form. Requires a Bearer enrollment
-access token with the `enrollment:advance` scope and a path `publicId` that
-matches the authenticated enrollment.
+All three endpoints require a Bearer enrollment access token with the
+`enrollment:advance` scope and a path `publicId` matching the authenticated
+Enrollment. They use the existing Redis-backed idempotency contract and
+require a fresh `Idempotency-Key` for each logical operation.
 
-- **Request body** (JSON): `{}` (empty — video upload and storage reference
-  recording are deferred)
-- **Response `200`** — envelope, `data`: `{ publicId, status, currentStep,
-  expiresAt }` (transitions to `PENDING_REVIEW` with `currentStep = COMPLETED`).
-- **Errors** — `400` Problem Details; `401` missing/invalid token; `403`
-  scope or ownership mismatch; `409` step not allowed; `410` enrollment
-  expired; `429` per-IP throttle (20 requests/120 s).
+- `POST /api/v1/enrollments/:publicId/video-verification/challenges` issues
+  or reuses the active five-minute spoken code and fixed Persian declaration.
+  New challenges are limited to five per rolling hour. Active upload Intents
+  block challenge creation with `409`.
+- `POST
+  /api/v1/enrollments/:publicId/video-verification/challenges/:challengePublicId/upload-intent`
+  accepts `{ "contentType": "video/webm" | "video/mp4", "sizeBytes": number }`
+  and returns a short-lived Silo Presigned POST with all required form fields.
+  Upload size is limited to 20 MiB. A valid pending Intent is reused and its
+  POST is refreshed for the same object key; processing conflicts return `409`.
+  Each new Intent consumes one of five lifetime attempts.
+- `POST
+  /api/v1/enrollments/:publicId/video-verification/upload-intents/:uploadIntentPublicId/finalize`
+  has no request body. The API checks Silo metadata, downloads through a
+  bounded stream, validates container/codec/duration metadata with FFprobe,
+  conditionally copies the object to its server-generated final key, verifies
+  the destination, and commits the final key and completed step in one database
+  transaction. Only then does the Enrollment advance to `PENDING_REVIEW`.
+
+Successful responses use the standard envelope. Errors use localized Problem
+Details; they include auth/ownership and state errors, challenge/Intent quotas,
+processing conflicts with `Retry-After`, invalid or absent objects, and
+storage outages. Direct browser-to-Silo upload is development-only until the
+storage integration is verified against the pinned Silo image. See
+[`enrollment-video-storage.md`](./enrollment-video-storage.md) for operator
+provisioning and verification requirements.
 
 ### GET `/api/v1/enrollments/:publicId/progress`
 

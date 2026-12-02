@@ -3,8 +3,9 @@
 Docker support for the monorepo: development environments with hot reloading
 and production images for all three applications, plus PostgreSQL and Redis
 as infrastructure services, a development-only MockServer for resilience
-testing (ADR-024), and a development-only pgAdmin for PostgreSQL
-administration (ADR-028).
+testing (ADR-024), a development-only pgAdmin for PostgreSQL administration
+(ADR-028), and development-only Silo object storage for Enrollment videos
+(ADR-053).
 
 **Note on automated testing (ADR-016):** Integration and e2e tests use
 Testcontainers (`apps/api/test/testcontainers.ts`) to start isolated
@@ -21,7 +22,7 @@ development Compose stack remains for local development
 | `apps/<app>/Dockerfile.prod`           | Production image (multi-stage, non-root, minimal)                                                                                                                                                              |
 | `apps/<app>/Dockerfile.*.dockerignore` | Per-Dockerfile build-context ignores (used _instead of_ the root file, not merged with it)                                                                                                                     |
 | `docker/compose.yml`                   | Development orchestrator: `include:` of the dev app stack and the monitoring stack into one `docker compose up` (explicit `name: neo-bank-dev` — the Alloy discovery/relabel rules key on this project prefix) |
-| `docker/compose.app.dev.yml`           | Dev app stack: hot-reloading apps plus PostgreSQL, Redis, MockServer, pgAdmin (ADR-024/028) (`neo-bank-dev`)                                                                                                   |
+| `docker/compose.app.dev.yml`           | Dev app stack: hot-reloading apps plus PostgreSQL, Redis, MockServer, pgAdmin, and optional Silo (ADR-024/028/053) (`neo-bank-dev`)                                                                            |
 | `docker/compose.app.prod.yml`          | Production app stack: hardened images, internal networks (`neo-bank-prod` project)                                                                                                                             |
 | `docker/compose.prod.all.yml`          | Production orchestrator: `include:` of the production app stack and the monitoring stack (explicit `name: neo-bank-prod`)                                                                                      |
 | `docker/compose.monitoring.yml`        | Monitoring stack: Grafana, Loki, Alloy (`neo-bank-monitoring` project)                                                                                                                                         |
@@ -99,8 +100,9 @@ docker compose --env-file docker/env/.env.docker.prod -f docker/compose.app.prod
 docker compose --env-file docker/env/.env.docker.prod -f docker/compose.app.prod.yml ps
 ```
 
-Add `-v` to `down` to remove the PostgreSQL data volume (development data
-lives in the named `postgres_dev_data` / `postgres_prod_data` volumes).
+Add `-v` to `down` to remove development data volumes, including PostgreSQL
+(`postgres_dev_data`) and Silo (`silo_dev_data`). Production has no Silo
+service or Silo volume.
 
 **Monitoring (independent of both application stacks):**
 
@@ -126,6 +128,8 @@ operational guide.
 | Redis Insight | 8001                 | `${REDIS_INSIGHT_PORT}` (default 8001)     | **no** (development only)                |
 | MockServer    | 1080                 | `127.0.0.1:${MOCKSERVER_PORT}` (def. 1080) | **no** (development only)                |
 | pgAdmin       | 80                   | `127.0.0.1:${PGADMIN_PORT}` (def. 5050)    | **no** (development only)                |
+| Silo S3 API   | 9000                 | `127.0.0.1:9000`                           | **no** (development only)                |
+| Silo Console  | 9001                 | `127.0.0.1:9001`                           | **no** (development only)                |
 | Grafana       | 3000                 | `127.0.0.1:${GRAFANA_PORT}` (default 3002) | **no** (monitoring stack; loopback only) |
 | Loki          | 3100                 | `127.0.0.1:${LOKI_PORT}` (default 3100)    | **no** (monitoring stack; loopback only) |
 
@@ -133,6 +137,13 @@ The monitoring ports are bound to `127.0.0.1` explicitly: Grafana (UI) and
 Loki (for LogQL exercises via curl) are reachable from the host only, never
 from the network. Alloy has no port on the host at all — its debug UI is
 reachable only inside the monitoring network.
+
+Silo uses the pinned PGSTY image and a dedicated named volume in the
+development stack. Root credentials are supplied through the gitignored
+`docker/env/.env.docker.dev`. The API does not depend on Silo health and must
+receive a separately provisioned least-privilege Silo Service Account before
+upload/finalization can work. Bucket setup and verification are documented in
+[`enrollment-video-storage.md`](./enrollment-video-storage.md).
 
 ## Container Log Rotation
 

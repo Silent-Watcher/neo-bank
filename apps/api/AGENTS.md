@@ -42,7 +42,8 @@ development/test.
   migrations — ADR-027/036), `redis/` (global
   RedisModule: ioredis client provider, `RedisService`,
   `@InjectRedis()`, health indicator through the coalesced
-  `RedisHealthProbe` — ADR-037), `memory-protection/` (ADR-026
+  `RedisHealthProbe` — ADR-037), `video-storage/` (optional S3-compatible
+  clients and bounded Silo object operations — ADR-053), `memory-protection/` (ADR-026
   memory-based load shedding: RSS sampler with a hysteresis state machine,
   global `MemoryProtectionGuard`, `@SkipMemoryProtection()`, memory
   readiness indicator), `swagger/` (dev-only OpenAPI setup +

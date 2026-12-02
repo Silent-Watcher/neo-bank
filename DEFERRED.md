@@ -386,12 +386,12 @@ Per the "Subagent Findings: Persistence, Derived Rules, and Test Integrity" rule
 **Requirement**: Leetspeak normalization and detection for reserved names.
 **Rationale**: Explicitly deferred by developer decision; exact matching is the approved baseline.
 
-### 5. Video Verification Upload (Feature — Deferred)
+### 5. Video Verification Upload (Feature — Partial; Frontend Deferred)
 
-**Origin**: Task §4.8 — video verification is outside the current scope.
-**Status**: Open — the step remains a placeholder (empty body, no upload).
-**Requirement**: Video upload, file validation, size restrictions, storage, media processing, verification workflow.
-**Rationale**: The upload integration is a separate task; the placeholder must not be presented as a completed feature.
+**Origin**: Earlier Enrollment Validation Refactor task §4.8; superseded by the Enrollment Video Verification task in prompt `_073`.
+**Status**: Backend implemented under ADR-053/054. Frontend recording and upload remain deferred until the Enrollment form and frontend state machine exist. Silo runtime compatibility remains a release gate.
+**Requirement**: Implement the browser recording flow only when its Enrollment form and state machine are ready; preserve the backend verification contract in `prompts/_073-enrollment-video-verification.md`.
+**Rationale**: Preserve the earlier deferral while tracking the remaining frontend dependency and unverified Silo runtime behavior.
 
 ### 6. Occupation Catalog Dynamic Management (Operational — Deferred)
 
@@ -413,5 +413,56 @@ Per the "Subagent Findings: Persistence, Derived Rules, and Test Integrity" rule
 **Status**: Open — design choice documented.
 **Requirement**: Evaluate adding a deny-list for known trivial patterns if business policy requires.
 **Rationale**: An attacker could enumerate or guess trivial codes (`0000000000`, `1111111111`) causing denial-of-service for legitimate holders. Unique constraint on active enrollments mitigates but does not eliminate nuisance.
+
+## Mandated by Enrollment Video Verification (prompt `_073`)
+
+### 1. Two-Bucket Storage Migration (Architecture — Deferred)
+
+**Origin**: Master prompt §2.2.
+**Status**: Deferred — version one uses one private Bucket with separate `staging/` and `videos/` prefixes.
+**Requirement**: If a later security or operational need requires stronger isolation, evaluate migration to a Quarantine Bucket and a Final Enrollment Videos Bucket, including copy strategy and access-policy changes.
+**Rationale**: The approved initial architecture uses one Bucket. A second Bucket is outside this implementation.
+
+### 2. Full Audio/Video Decode and Transcoding (Media Processing — Deferred)
+
+**Origin**: Master prompt §16.
+**Status**: Deferred — initial media checks use FFprobe metadata only.
+**Requirement**: Evaluate full decode or transcoding only when a concrete product or security requirement exists.
+**Rationale**: Full media processing adds runtime cost and attack surface beyond the approved metadata validation.
+
+### 3. Automated Liveness and Deepfake Detection (Security/Product — Deferred)
+
+**Origin**: Master prompt §§15–16.
+**Status**: Deferred — the spoken challenge is a manual review marker only.
+**Requirement**: Any speech recognition, facial recognition, eye tracking, deepfake detection, or commercial liveness service requires a separate product, privacy, and security decision.
+**Rationale**: The initial challenge does not prove that the recording came from a live camera or that it was not injected or manipulated.
+
+### 4. Spoken Challenge Code Protection (Security — Deferred)
+
+**Origin**: Master prompt §16.
+**Status**: Deferred — the approved initial implementation stores the four-digit code as plaintext in PostgreSQL.
+**Requirement**: Evaluate a storage design that preserves authorized reviewer access and accounts for the code's 10,000-value search space.
+**Rationale**: A simple unsalted hash is inadequate, and changing the approved review workflow is outside this feature.
+
+### 5. Production Silo Adoption (Deployment/Legal — Deferred)
+
+**Origin**: Master prompt §§2.1, 2.3, and 16.
+**Status**: Deferred — Silo is development-only in this task.
+**Requirement**: Before production adoption, review AGPL-3.0 implications, production origins, TLS termination, credentials, network exposure, and deployment operations. Production CORS origins require a separate approval.
+**Rationale**: The approved scope adds Silo only to development Compose.
+
+### 6. Final Video Retention, Encryption, Backup, and Disaster Recovery (Policy/Operations — Deferred)
+
+**Origin**: Master prompt §§2.1 and 16.
+**Status**: Deferred — finalized `videos/` objects have no automatic expiration.
+**Requirement**: Define product and legal retention, encryption-at-rest, backup, and disaster-recovery policies before adding final-object lifecycle rules or deletion behavior.
+**Rationale**: No retention period or final-object deletion policy is approved.
+
+### 7. Background Video Workers (Architecture — Deferred)
+
+**Origin**: Master prompt §16.
+**Status**: Deferred — finalization runs through the authenticated API retry path.
+**Requirement**: Add a queue, message broker, or background worker only after a concrete throughput or processing-time requirement is established.
+**Rationale**: The initial version explicitly excludes mandatory background processing infrastructure.
 
 ---

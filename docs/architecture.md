@@ -118,6 +118,17 @@ repository (not a Turbo task), so formatting is repository-wide.
 
 ## Communication
 
+- **Enrollment video storage:** `apps/api/src/shared/video-storage/` owns two
+  S3-compatible clients: an internal Silo endpoint for server operations and
+  a browser-reachable endpoint used only when signing Presigned POST forms.
+  The feature stores Challenge and Upload Intent lifecycle records in the
+  Enrollment module, validates uploaded media in bounded server-side
+  finalization, and persists the final object key with step completion.
+  Development Silo is an optional dependency and does not gate API startup.
+  Bucket provisioning, least-privilege policy, CORS, and staging lifecycle
+  are operator-managed; production storage is out of scope. See
+  [the storage operations guide](./enrollment-video-storage.md).
+
 - **Client → API:** not implemented yet. The API exposes
   `http://localhost:3001` (prefix `/api/v1`, health at `/health`), but neither
   frontend contains HTTP client code, shared types, or an API SDK.
@@ -166,10 +177,12 @@ repository (not a Turbo task), so formatting is repository-wide.
   one-non-expired-Enrollment-per-phone invariant, and matching partial
   unique indexes on `national_code` and `username`
   (`WHERE <column> IS NOT NULL AND status <> 'EXPIRED'`) release those
-  identifiers when an enrollment expires. Four migrations
+  identifiers when an enrollment expires. Four earlier migrations
   (`Migration20261116181139`, `Migration20261122000737`,
   `Migration20261122011051`, `Migration20261201041249`) are applied to the
-  dev PostgreSQL; migrations are immutable and gated by the dedicated
+  dev PostgreSQL; `Migration20261202002610` adds the video Challenge and
+  Upload Intent tables and remains unapplied pending database integration
+  verification. Migrations are immutable and gated by the dedicated
   `migration-reviewer` subagent (ADR-033). The feature also owns a
   pure-domain `EnrollmentStateMachine`
   (`src/modules/enrollments/enrollment-state-machine.service.ts`, registered
@@ -179,10 +192,13 @@ repository (not a Turbo task), so formatting is repository-wide.
   (`expireIfDue` at `expiresAt <= now`), and guarded step execution
   (`executeStep`) — no database, no Redis, no clock; rejections are typed
   domain errors (`ENROLLMENT_EXPIRED` 410 / `ENROLLMENT_STEP_NOT_ALLOWED` 409) that the request-scoped caller maps after persisting any pending
-  expiration. No endpoint invokes the machine yet. A UTC-first TIMESTAMPTZ
+  expiration. Enrollment step and video-finalization endpoints use the
+  machine under database row locks. Video Challenges and Upload Intents are
+  persisted separately; Silo remains optional and development-only (ADR-053).
+  A UTC-first TIMESTAMPTZ
   storage policy ([ADR-030](../DECISIONS.md)) governs
   how timestamps are stored and converted — developer guide:
-  [utc-datetime.md](./utc-datetime.md). No feature flow persists rows yet.
+  [utc-datetime.md](./utc-datetime.md).
 - **Applications ↔ observability:** none at runtime. The monitoring stack
   (`docker/compose.monitoring.yml`, ADR-022) is a separate Compose project with its
   own network; Grafana Alloy collects container stdout/stderr through the
@@ -193,14 +209,11 @@ repository (not a Turbo task), so formatting is repository-wide.
 
 - No shared packages: types, validation schemas, and API contracts cannot be
   shared between the API and frontends yet; they would be duplicated today.
-- The persistence layer has no feature writes yet: MikroORM v7 and
-  PostgreSQL are wired in (ADR-027) with migrations configured, and the
-  first feature entity exists (`Enrollment`, table `enrollments`, ADR-029
-  base columns plus the ADR-041 core lifecycle schema and the ADR-042
-  step-data schema), but no application flow persists rows. The pure-domain
-  `EnrollmentStateMachine` governs the lifecycle in code; its lazy
-  expiration and optimistic-lock behavior are proven at the database tier.
-- No authentication/authorization anywhere.
+- PostgreSQL feature writes cover Enrollment and the video Challenge/Upload
+  Intent lifecycle. Video schema migration parity and Silo runtime behavior
+  still require integration verification.
+- Enrollment token authentication protects onboarding routes; banking
+  identity authentication is not implemented.
 - The frontends are scaffolds: no routing beyond the index page, no state
   management, no styling system, no tests.
 - E2e tests exist only for the API; web and admin have no test setup at all.

@@ -1,7 +1,15 @@
 # Development image for the NestJS API. Dependencies are baked into the image;
 # source code is bind-mounted by docker/compose.app.dev.yml, so edits hot-reload through
 # the existing `pnpm dev` watch script without rebuilding the image.
+FROM node:24.20.0-slim AS ffprobe-builder
+RUN apt-get update \
+    && apt-get install --no-install-recommends -y build-essential ca-certificates curl xz-utils \
+    && rm -rf /var/lib/apt/lists/*
+COPY apps/api/scripts/build-ffprobe.sh /tmp/build-ffprobe.sh
+RUN sh /tmp/build-ffprobe.sh
+
 FROM node:24.20.0-slim
+COPY --from=ffprobe-builder /usr/local/bin/ffprobe /usr/local/bin/ffprobe
 
 WORKDIR /repo
 RUN corepack enable

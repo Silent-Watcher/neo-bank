@@ -3,7 +3,7 @@
 Primary architectural and technical context for development sessions. Read
 after the root `AGENTS.md`; use it to decide which further documentation or
 source files a task needs. Detailed documents stay independent — see the
-Documentation Index. Last verified: 2026-12-01.
+Documentation Index. Last verified: 2026-12-02.
 
 ## Repository Overview
 
@@ -22,13 +22,11 @@ commitlint, `pnpm test` on pre-push.
 | Admin dashboard | `apps/admin` | Vite 8, React 19                        | 5173 | Bare scaffold      |
 
 Frontends contain no API client code; client→API communication is not
-implemented. No authentication/authorization, no shared types. The API has a
-PostgreSQL persistence layer (MikroORM v7, ADR-027): the shared `BaseEntity`
-(ADR-029) and the first feature entity — `Enrollment` (table `enrollments`,
-ADR-041 core schema plus the ADR-042 step-data schema; migrations
-`Migration20261116181139`, `Migration20261122000737`, and
-`Migration20261122011051` applied to dev) — exist, and Redis remains the
-only store feature code uses.
+implemented. Enrollment access tokens protect the current enrollment API;
+there are no banking identities or shared frontend types. The API persists
+Enrollment data and video Challenges/Upload Intents in PostgreSQL (MikroORM
+v7, ADR-027/053), uses Redis for OTP, rate-limit, and idempotency state, and
+integrates with optional development-only Silo object storage.
 
 ## API Architecture (`apps/api`)
 
@@ -40,17 +38,18 @@ function and must not be extracted. Platform: `@nestjs/platform-node`
 
 Key layers (Node `#` subpath import aliases, see `apps/api/package.json`):
 
-- `src/modules/<feature>/` — feature code. Currently one feature:
-  `enrollments` (OTP challenge + verify, plus the pure-domain enrollment
-  lifecycle state machine — legal transition table, lazy expiration, typed
-  domain rejections — not yet reachable from any endpoint; no SMS, no
-  registration yet).
+- `src/modules/<feature>/` — feature code. The `enrollments` module includes
+  OTP challenge + verification, enrollment step endpoints, a pure-domain
+  lifecycle state machine, and partial video verification with persisted
+  challenge/intent state and server-side finalization (ADR-053). SMS delivery,
+  the web recording flow, and Silo runtime verification remain incomplete.
 - `src/shared/` — cross-cutting infrastructure: `config` (Zod env validation
   - namespaced `registerAs` factories), `logging` (Pino via nestjs-pino),
     `database` (MikroORM v7 PostgreSQL, ADR-027),
-    `redis`, `idempotency` (Redis-backed store for @nestjs/idempotency,
-    ADR-039), `memory-protection` (ADR-026), errors, filters, interceptors,
-    pipes, HTTP helpers.
+    `redis`, `video-storage` (optional S3-compatible Silo clients and bounded
+    operations, ADR-053), `idempotency` (Redis-backed store for
+    @nestjs/idempotency, ADR-039), `memory-protection` (ADR-026), errors,
+    filters, interceptors, pipes, HTTP helpers.
 - `src/i18n/{en,fa}/` — `@nestjs/i18n` catalogs (`en` default, `fa` Persian);
   all user-facing messages must exist in both locales.
 
@@ -183,8 +182,9 @@ Core contracts:
 | `docs/api.md`                               | Human-readable API reference (nestbruno route inventory + source-verified contracts) |
 | `docs/current-state.md`                     | Feature/state snapshot (verified per feature)                                        |
 | `docs/utc-datetime.md`                      | UTC-first date/time storage policy and usage guide (ADR-030)                         |
-| `DECISIONS.md`                              | ADR-001…ADR-049, all Accepted                                                        |
+| `DECISIONS.md`                              | Accepted ADRs and pending decisions (currently through ADR-054)                      |
 | `docs/docker.md`                            | Docker stacks: setup, env files, commands                                            |
+| `docs/enrollment-video-storage.md`          | Development Silo provisioning, access policy, CORS, lifecycle, reconciliation        |
 | `docs/observability/README.md`              | Monitoring stack operations                                                          |
 | `docs/observability/manual-testing.md`      | Reproducible monitoring verification scenarios                                       |
 | `docs/observability/roadmap.md`             | Observability roadmap (metrics/tracing/alerting)                                     |

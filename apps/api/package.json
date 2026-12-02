@@ -70,9 +70,12 @@
     "db:migration:create": "pnpm build && MIKRO_ORM_CLI_CONFIG=./src/shared/database/mikro-orm.config.ts node --env-file=env/.env.development node_modules/@mikro-orm/cli/cli.js migration:create",
     "db:migration:up": "pnpm build && MIKRO_ORM_CLI_CONFIG=./src/shared/database/mikro-orm.config.ts node --env-file=env/.env.development node_modules/@mikro-orm/cli/cli.js migration:up",
     "db:migration:down": "pnpm build && MIKRO_ORM_CLI_CONFIG=./src/shared/database/mikro-orm.config.ts node --env-file=env/.env.development node_modules/@mikro-orm/cli/cli.js migration:down",
+    "video-storage:reconcile": "pnpm build && node --env-file=env/.env.development --env-file=env/.env.video-reconcile dist/scripts/reconcile-video-storage.js",
     "clean": "rm -rf dist"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "3.1182.0",
+    "@aws-sdk/s3-presigned-post": "3.1149.0",
     "@mikro-orm/core": "7.2.9",
     "@mikro-orm/decorators": "7.2.9",
     "@mikro-orm/migrations": "7.2.9",

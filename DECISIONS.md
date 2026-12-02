@@ -3166,3 +3166,228 @@ The catalog is a fixed business enumeration defined by the product team. Postgre
 
 - Task "Enrollment Validation Refactor & Database Query Governance" §4.7; prompt record `_072`.
 - ADR-033 (Migration Governance), ADR-029 (BaseEntity), ADR-041/042 (Enrollment Data Model).
+
+## ADR-053: Enrollment Video Verification with Direct Silo Upload
+
+- **Status:** Accepted
+- **Date:** 2026-12-02
+
+### Context
+
+The Enrollment workflow currently exposes a video-verification step that can
+complete the application with an empty body and no stored video. The approved
+feature requires browser-to-storage upload while keeping untrusted media out of
+the API request body, validating media before acceptance, and ensuring that
+only a verified final object can complete the Enrollment.
+
+### Decision
+
+1. **Development storage:** Use PGSTY Silo only in the development Compose
+   stack. Pin the approved image tag
+   `RELEASE.2026-11-12T00-00-00Z`, verify its digest and architecture before
+   integration, use a dedicated named volume, bind ports 9000 and 9001 to
+   loopback, and keep API startup independent of Silo availability. Do not add
+   Silo to production Compose.
+2. **Bucket and access boundary:** Use one private Bucket,
+   `neo-bank-enrollment-videos`, with `staging/` for unverified objects and
+   `videos/YYYY/MM/DD/` for verified objects. Backend-generated keys contain
+   no PII and remain stable per Intent. Browser credentials can write only to
+   staging. NestJS uses a dedicated Service Account with only the approved
+   staging and final object actions; root and reconciliation credentials stay
+   separate.
+3. **Direct upload:** The browser uploads camera-recorded media to Silo using
+   a short-lived, size-bounded Presigned POST. The API does not proxy video
+   bytes. Keep independent internal and browser-facing S3 clients so the
+   signed Host is the Host used by the browser. Silo Bucket CORS is restricted
+   to `http://localhost:3000`, `POST`, and `Content-Type`, with no credentials
+   or wildcard origins.
+4. **Persistence:** Add Enrollment-owned `EnrollmentVideoChallenge` and
+   `EnrollmentVideoUploadIntent` entities using `BaseEntity`, the approved
+   PostgreSQL field contracts, relations, indexes, and checks from prompt
+   `_073`. Use forward-only migrations and preserve historical rows. Enforce
+   challenge and Intent quotas transactionally while holding the Enrollment
+   row lock.
+5. **Media acceptance:** Treat client metadata as untrusted. Inspect Silo
+   objects server-side, download through a bounded stream to a controlled
+   temporary file, and use FFprobe metadata checks only. Promote accepted
+   content with an ETag-conditioned copy and verify the destination.
+6. **Authoritative completion:** Claim work with a two-minute, UUID-token-fenced
+   Processing Lease; do not hold a database transaction during Storage or
+   FFprobe operations. In one final PostgreSQL transaction, verify Lease
+   ownership, set `Enrollment.videoKey`, mark the Intent `VERIFIED`, and use
+   the existing Enrollment State Machine to complete the video step. The
+   successful transaction is the acceptance point. The empty-body placeholder
+   must no longer complete an Enrollment.
+7. **Recovery and cleanup:** Infrastructure errors remain retryable. Finalize
+   retries recover prior work using a stable final key and an Intent-bound
+   object marker, subject to the marker and Silo behavior being verified.
+   Delete staging only after the database commit; failed deletion is logged
+   without undoing verification. Configure a seven-day lifecycle expiry for
+   `staging/`. Provide a dry-run-by-default operator reconciliation command
+   with separate privileged credentials.
+8. **Web integration:** Add live camera/microphone recording and direct upload
+   to the existing Enrollment flow only after API and Storage contracts are
+   stable. Do not allow file selection or local-only completion.
+
+### Options Considered
+
+- **Proxy video through NestJS:** rejected — it routes large untrusted bodies
+  through the API and conflicts with the approved direct-upload architecture.
+- **Public object access or browser writes to final keys:** rejected — final
+  objects must remain private and backend-verified.
+- **Two Buckets in version one:** rejected — the approved deployment uses one
+  Bucket and prefix separation; migration to a quarantine and final Bucket is
+  deferred.
+- **Mandatory Silo startup dependency:** rejected — unrelated API operations
+  must remain available while optional Storage is unavailable.
+- **Full decode or transcoding:** deferred — version one uses FFprobe metadata
+  only.
+
+### Rationale
+
+Direct Presigned POST keeps video transfer out of NestJS. Separate prefixes,
+least-privilege credentials, server-side media checks, conditional promotion,
+and a token-fenced database commit make the final database reference the
+authoritative proof of acceptance. The Enrollment row lock and transactional
+quotas preserve concurrency behavior in PostgreSQL without a second quota
+store.
+
+### Security and Operational Assessment
+
+- Uploaded media, declared MIME type, and browser behavior are untrusted.
+- Never log challenge codes, credentials, signed fields, or raw FFprobe output.
+- Use fixed FFprobe arguments, bounded runtime/output, a 15-second timeout, and
+  cleanup temporary files on every path.
+- Use 30-second per-operation Storage deadlines. Do not retry ambiguous
+  database writes or copy operations without checking persisted/object state.
+- The spoken code is a manual review marker, not liveness detection.
+- Silo is development-only; AGPL-3.0 implications must be reviewed before any
+  production adoption.
+- The developer approved the evaluated SDKs, FFmpeg 9.1 source runtime, and
+  pinned Silo release on 2026-12-02. FFmpeg's signature and key fingerprint
+  were verified. Docker Hub currently returns HTTP 403 for the approved image,
+  so Silo behavior and storage compatibility remain unverified.
+
+### Consequences
+
+- The feature adds two PostgreSQL entities, API routes, S3 integration,
+  metadata validation, frontend recording, and development Silo operations.
+- Staging objects expire after seven days; verified `videos/` objects have no
+  automatic expiration.
+- Production deployment, retention, encryption-at-rest, backup, disaster
+  recovery, automated liveness, full media decoding, background workers, and
+  the two-Bucket architecture remain deferred.
+
+### Approved Lifecycle and Recovery Contracts
+
+The developer approved these choices on 2026-12-02:
+
+- While an Intent is `PENDING` or `PROCESSING`, requesting a new Challenge
+  returns HTTP 409. An expired Presigned POST for a still-valid `PENDING`
+  Intent is refreshed for the same key without consuming another attempt.
+- Finalization verifies Silo `LastModified` precision and rejects timestamps
+  that fall within a measured safety margin around policy expiry. The copied
+  final object carries server-set `x-amz-meta-enrollment-video-intent-id`
+  metadata to identify the Intent during recovery. Do not rely on either
+  behavior until verified against the pinned image.
+- Permanently invalid media transitions to `FAILED`; the API makes a bounded
+  staging-delete attempt, and the seven-day staging lifecycle rule covers
+  failed deletion. The API does not provision storage; operator-only setup
+  uses credentials separate from the API Service Account.
+- The confirmed development browser origin is `http://localhost:3000`.
+
+No additional database constraints or indexes are approved. Silo timestamp
+precision, conditional copy, metadata replacement, policy behavior, and
+provisioning commands remain implementation verification gates because the
+approved image pull returned HTTP 403.
+
+### References
+
+- Master prompt and Phase 0 record: `prompts/_073-enrollment-video-verification.md`.
+- ADR-027 (PostgreSQL), ADR-029 (BaseEntity), ADR-030 (UTC timestamps),
+  ADR-033 (migration governance), ADR-039 (idempotency), ADR-041/042
+  (Enrollment data model), ADR-045/048 (Enrollment authentication context).
+- `DEFERRED.md`, "Mandated by Enrollment Video Verification (prompt `_073`)".
+
+## ADR-054: Enrollment Video Dependencies and FFprobe Runtime
+
+- **Status:** Accepted
+- **Date:** 2026-12-02
+
+### Context
+
+ADR-053 approves the direct-to-Silo Enrollment video flow. Phase 1 evaluated
+the SDK packages, media-probing runtime, and exact development Silo image
+before integration.
+
+### Decision
+
+1. **S3 client:** use `@aws-sdk/client-s3` at the latest verified stable
+   release, `3.1182.0` as of 2026-12-02. It is the official modular SDK client,
+   declares Apache-2.0, supports Node.js `>=20`, and fits this Node 24 API.
+   Snyk reports no direct vulnerability for this release; that check does not
+   cover its resolved transitive dependencies.
+2. **Presigned POST:** use `@aws-sdk/s3-presigned-post` at `3.1149.0`, the
+   latest release confirmed by registry search on 2026-12-02. It is the
+   official AWS SDK v3 helper and Apache-2.0. The newest package-specific
+   vulnerability result available during evaluation covered an older release.
+   The installed lockfile tree was audited: registry returned six advisories,
+   all through pre-existing API dependencies and none through the AWS SDK
+   packages. This result is point-in-time and is not proof of a clean graph.
+3. **FFprobe:** prefer the official FFmpeg `9.1` source release, with its
+   upstream signature verified and a minimal metadata-only build, over the
+   Debian Bookworm/Trixie `ffmpeg` packages. Debian's packaged branches are
+   older than 9.1, and Debian's tracker currently lists parser and resource
+   exhaustion advisories affecting FFmpeg versions through 9.0.2. FFmpeg source
+   is LGPL-2.1-or-later by default, with optional GPL components; keep GPL and
+   nonfree options disabled. The 9.1 tarball signature verified against the
+   FFmpeg release key fingerprint
+   `FCF986EA15E6E293A5644F10B4322F04D67658D8`; SHA-256 is
+   `1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433`.
+   Build flags, supported demuxers/codecs, and post-build advisory status
+   remain to be verified before relying on this runtime. Treat media as
+   hostile and bound the child process even with a reduced build.
+4. **Development Silo:** use the explicitly approved
+   `docker.io/pgsty/silo:RELEASE.2026-11-12T00-00-00Z` image. The release page
+   publishes a multi-architecture `linux/amd64` and `linux/arm64` manifest
+   digest `sha256:c20d112390b9a9ce8c11b8af95ad35bcaa62f4759663c09c936cd8d2b511f329`.
+   Silo is AGPL-3.0-or-later. Keep it development-only; production adoption
+   needs a separate license review. The approved tag and digest were verified
+   against the publisher's release notes. Pulling it from Docker Hub returned
+   HTTP 403, so local runtime behavior remains unverified and integration is
+   blocked until the approved image is reachable.
+
+### Security and Supply-Chain Limits
+
+- The SDK adds a material transitive tree. `pnpm audit --prod` reported six
+  advisories in pre-existing API dependencies, including a Critical
+  `cross-spawn` advisory through `argon2 > cross-env`; the AWS SDK packages do
+  not appear in any advisory path. The full API dependency graph is not
+  vulnerability-free.
+- FFmpeg's upstream release signature and key fingerprint were verified.
+  The minimal build recipe and supported demuxers/codecs are still unverified.
+- The Silo release includes recent security fixes, but its AGPL license and
+  release provenance remain relevant; use its published digest rather than a
+  floating tag and do not modify the image.
+
+### Implementation Gate
+
+The developer approved these evaluated choices on 2026-12-02. The SDK
+packages are installed, and FFmpeg 9.1's signature is verified. Complete and
+verify the minimal FFprobe build before relying on it. Silo integration
+remains blocked by the registry's HTTP 403; do not substitute an unapproved
+image. Do not treat point-in-time package checks as proof that the resolved
+graph is vulnerability-free.
+
+### References
+
+- AWS SDK S3 packages and releases: <https://github.com/aws/aws-sdk-js-v3>,
+  <https://www.npmjs.com/package/@aws-sdk/client-s3>,
+  <https://www.npmjs.com/package/@aws-sdk/s3-presigned-post>.
+- AWS SDK Node.js compatibility:
+  <https://docs.aws.amazon.com/sdk-for-javascript/v3/developer-guide/setting-up.html>.
+- FFmpeg release, licensing, and security pages: <https://ffmpeg.org/download.html>,
+  <https://ffmpeg.org/legal.html>, <https://ffmpeg.org/security.html>.
+- Debian FFmpeg status: <https://tracker.debian.org/pkg/ffmpeg>.
+- Silo release and license: <https://github.com/pgsty/silo/releases>,
+  <https://github.com/pgsty/silo/blob/main/COMPLIANCE.md>.
