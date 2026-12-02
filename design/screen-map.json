@@ -1,0 +1,368 @@
+{
+  "_doc": "One entry per reference screenshot. A released feature's states (the enrollment) are reached the real way, against the backend, by apps/frontend/e2e/design.spec.ts. A feature still in development may add url = route + ?fixture=<state> (dev only), measured by scripts/diff-all.mjs; the url and the fixture go when it is released. testData = the values the frames show. mask = selectors painted out on BOTH images: brand words (wrap them in [data-brand-text]), the wordmark, the live camera preview, and data unique to each test run. knownDiff = an intentional difference from the reference; it is measured but not asserted.",
+  "testData": {
+    "phone": "09123456789",
+    "otp": "123456",
+    "nationalId": "1234567891",
+    "fullName": "زهرا محمدی",
+    "username": "zahra_m",
+    "password": "Blubank2026",
+    "job": "کارمند / کارشناس",
+    "birthDate": "1380/01/01"
+  },
+  "screens": [
+    {
+      "file": "E01-welcome.png",
+      "id": "E01",
+      "screen": "welcome",
+      "state": "default",
+      "mask": ["[data-brand-wordmark]", "[data-brand-text]"]
+    },
+    {
+      "file": "E02-overview-accepted.png",
+      "id": "E02",
+      "screen": "overview",
+      "state": "accepted",
+      "mask": ["[data-brand-wordmark]", "[data-brand-text]"]
+    },
+    {
+      "file": "E02-overview.png",
+      "id": "E02",
+      "screen": "overview",
+      "state": "default",
+      "mask": ["[data-brand-wordmark]", "[data-brand-text]"]
+    },
+    {
+      "file": "E03-phone-error.png",
+      "id": "E03",
+      "screen": "phone",
+      "state": "error"
+    },
+    {
+      "file": "E03-phone-filled.png",
+      "id": "E03",
+      "screen": "phone",
+      "state": "filled"
+    },
+    {
+      "file": "E03-phone-focus.png",
+      "id": "E03",
+      "screen": "phone",
+      "state": "focus"
+    },
+    {
+      "file": "E03-phone-rate-limited.png",
+      "id": "E03",
+      "screen": "phone",
+      "state": "rate-limited",
+      "knownDiff": "Reference shows NO error (bug in the old app). The template shows the Persian rate-limit message under the field."
+    },
+    {
+      "file": "E03-phone-support-sheet.png",
+      "id": "E03",
+      "screen": "phone",
+      "state": "support-sheet",
+      "mask": ["[data-brand-wordmark]", "[data-brand-text]"]
+    },
+    {
+      "file": "E03-phone.png",
+      "id": "E03",
+      "screen": "phone",
+      "state": "default"
+    },
+    {
+      "file": "E04-otp-error.png",
+      "id": "E04",
+      "screen": "otp",
+      "state": "error",
+      "knownDiff": "Reference leaks English «That code is not valid.». The template shows the Persian message.",
+      "mask": ["main h2 bdi"]
+    },
+    {
+      "file": "E04-otp-network-error.png",
+      "id": "E04",
+      "screen": "otp",
+      "state": "network-error",
+      "mask": ["main h2 bdi"]
+    },
+    {
+      "file": "E04-otp-partial.png",
+      "id": "E04",
+      "screen": "otp",
+      "state": "partial",
+      "mask": ["main h2 bdi"]
+    },
+    {
+      "file": "E04-otp-rate-limited.png",
+      "id": "E04",
+      "screen": "otp",
+      "state": "rate-limited",
+      "knownDiff": "Reference leaks English. The template shows the Persian message.",
+      "mask": ["main h2 bdi"]
+    },
+    {
+      "file": "E04-otp-verifying.png",
+      "id": "E04",
+      "screen": "otp",
+      "state": "verifying",
+      "mask": ["main h2 bdi"]
+    },
+    {
+      "file": "E04-otp.png",
+      "id": "E04",
+      "screen": "otp",
+      "state": "default",
+      "mask": ["main h2 bdi"]
+    },
+    {
+      "file": "E05-national-id-error.png",
+      "id": "E05",
+      "screen": "national-id",
+      "state": "error"
+    },
+    {
+      "file": "E05-national-id-filled.png",
+      "id": "E05",
+      "screen": "national-id",
+      "state": "filled"
+    },
+    {
+      "file": "E05-national-id.png",
+      "id": "E05",
+      "screen": "national-id",
+      "state": "default"
+    },
+    {
+      "file": "E06-full-name-filled.png",
+      "id": "E06",
+      "screen": "full-name",
+      "state": "filled",
+      "knownDiff": "The backend keeps a first and a last name, so the template has two fields where the reference has one (ADR-020)."
+    },
+    {
+      "file": "E06-full-name.png",
+      "id": "E06",
+      "screen": "full-name",
+      "state": "default",
+      "knownDiff": "The backend keeps a first and a last name, so the template has two fields where the reference has one (ADR-020)."
+    },
+    {
+      "file": "E07-birth-date.png",
+      "id": "E07",
+      "screen": "birth-date",
+      "state": "default"
+    },
+    {
+      "file": "E08-referral-error.png",
+      "id": "E08",
+      "screen": "referral",
+      "state": "error",
+      "knownDiff": "Reference shows «کد معرف پیدا نشد», which the backend never answers: it only checks the code's format. The template shows a RATE_LIMITED error, which this route can answer with, in the same place."
+    },
+    {
+      "file": "E08-referral-filled.png",
+      "id": "E08",
+      "screen": "referral",
+      "state": "filled"
+    },
+    {
+      "file": "E08-referral-saving.png",
+      "id": "E08",
+      "screen": "referral",
+      "state": "saving"
+    },
+    {
+      "file": "E08-referral-validation-error.png",
+      "id": "E08",
+      "screen": "referral",
+      "state": "validation-error",
+      "knownDiff": "Reference leaks English «Validation failed». The template shows the Persian message."
+    },
+    {
+      "file": "E08-referral.png",
+      "id": "E08",
+      "screen": "referral",
+      "state": "default"
+    },
+    {
+      "file": "E09-username-filled.png",
+      "id": "E09",
+      "screen": "username",
+      "state": "filled"
+    },
+    {
+      "file": "E09-username-invalid.png",
+      "id": "E09",
+      "screen": "username",
+      "state": "invalid"
+    },
+    {
+      "file": "E09-username-taken.png",
+      "id": "E09",
+      "screen": "username",
+      "state": "taken"
+    },
+    {
+      "file": "E09-username.png",
+      "id": "E09",
+      "screen": "username",
+      "state": "default"
+    },
+    {
+      "file": "E10-password-error.png",
+      "id": "E10",
+      "screen": "password",
+      "state": "error"
+    },
+    {
+      "file": "E10-password-partial.png",
+      "id": "E10",
+      "screen": "password",
+      "state": "partial"
+    },
+    {
+      "file": "E10-password-revealed.png",
+      "id": "E10",
+      "screen": "password",
+      "state": "revealed"
+    },
+    {
+      "file": "E10-password-valid.png",
+      "id": "E10",
+      "screen": "password",
+      "state": "valid"
+    },
+    {
+      "file": "E10-password.png",
+      "id": "E10",
+      "screen": "password",
+      "state": "default"
+    },
+    {
+      "file": "E11-job-error.png",
+      "id": "E11",
+      "screen": "job",
+      "state": "error",
+      "knownDiff": "The occupations come from the backend (22 of them, its own titles and order); the reference shows the old app's list. The connection error is under the button, as in the reference."
+    },
+    {
+      "file": "E11-job-search-empty.png",
+      "id": "E11",
+      "screen": "job",
+      "state": "search-empty"
+    },
+    {
+      "file": "E11-job-search.png",
+      "id": "E11",
+      "screen": "job",
+      "state": "search"
+    },
+    {
+      "file": "E11-job-selected.png",
+      "id": "E11",
+      "screen": "job",
+      "state": "selected",
+      "knownDiff": "The occupations come from the backend (22 of them, its own titles and order); the reference shows the old app's list. The chosen one is «مهندس»."
+    },
+    {
+      "file": "E11-job.png",
+      "id": "E11",
+      "screen": "job",
+      "state": "default",
+      "knownDiff": "The occupations come from the backend (22 of them, its own titles and order); the reference shows the old app's list."
+    },
+    {
+      "file": "E12-video-confirm.png",
+      "id": "E12",
+      "screen": "video",
+      "state": "confirm",
+      "mask": ["[data-camera-preview]", "[data-brand-text]"]
+    },
+    {
+      "file": "E12-video-failed.png",
+      "id": "E12",
+      "screen": "video",
+      "state": "failed",
+      "mask": ["[data-camera-preview]", "[data-brand-text]"]
+    },
+    {
+      "file": "E12-video-no-microphone.png",
+      "id": "E12",
+      "screen": "video",
+      "state": "no-microphone",
+      "mask": ["[data-camera-preview]", "[data-brand-text]"],
+      "knownDiff": "Text and layout are identical; in dark the long Latin line anti-aliases a little differently (worst band 5.3% against the 5% limit, light 5.0%)."
+    },
+    {
+      "file": "E12-video-opening.png",
+      "id": "E12",
+      "screen": "video",
+      "state": "opening",
+      "mask": ["[data-camera-preview]", "[data-brand-text]"]
+    },
+    {
+      "file": "E12-video-permission-denied.png",
+      "id": "E12",
+      "screen": "video",
+      "state": "permission-denied",
+      "mask": ["[data-camera-preview]", "[data-brand-text]"]
+    },
+    {
+      "file": "E12-video-ready.png",
+      "id": "E12",
+      "screen": "video",
+      "state": "ready",
+      "mask": ["[data-camera-preview]", "[data-brand-text]"]
+    },
+    {
+      "file": "E12-video-recording.png",
+      "id": "E12",
+      "screen": "video",
+      "state": "recording",
+      "mask": ["[data-camera-preview]", "[data-brand-text]"]
+    },
+    {
+      "file": "E12-video-review.png",
+      "id": "E12",
+      "screen": "video",
+      "state": "review",
+      "mask": ["[data-camera-preview]", "[data-brand-text]"]
+    },
+    {
+      "file": "E12-video-sending.png",
+      "id": "E12",
+      "screen": "video",
+      "state": "sending",
+      "mask": ["[data-camera-preview]", "[data-brand-text]"]
+    },
+    {
+      "file": "E13-status-approved.png",
+      "id": "E13",
+      "screen": "status",
+      "state": "approved",
+      "mask": ["[data-brand-wordmark]", "[data-brand-text]", "main bdi"]
+    },
+    {
+      "file": "E13-status-loading.png",
+      "id": "E13",
+      "screen": "status",
+      "state": "loading",
+      "mask": ["[data-brand-wordmark]", "[data-brand-text]"]
+    },
+    {
+      "file": "E13-status-pending.png",
+      "id": "E13",
+      "screen": "status",
+      "state": "pending",
+      "mask": ["[data-brand-wordmark]", "[data-brand-text]", "main bdi"]
+    },
+    {
+      "file": "E13-status-rejected.png",
+      "id": "E13",
+      "screen": "status",
+      "state": "rejected",
+      "mask": ["[data-brand-wordmark]", "[data-brand-text]"],
+      "knownDiff": "The backend gives no rejection reason and has no route to start over, so the template shows neither the reason nor «شروع دوباره»; it points to support instead."
+    }
+  ]
+}
