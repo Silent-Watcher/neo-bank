@@ -32,7 +32,16 @@ describe('EnrollmentsController', () => {
         .mockResolvedValue(response),
     };
     const i18n = { t: vi.fn<() => string>() } as unknown as I18nService;
-    const controller = new EnrollmentsController(enrollmentsService as never, i18n);
+    const videoService = { createChallenge: vi.fn<(...args: unknown[]) => Promise<unknown>>() };
+    const videoFinalizationService = {
+      finalize: vi.fn<(...args: unknown[]) => Promise<unknown>>(),
+    };
+    const controller = new EnrollmentsController(
+      enrollmentsService as never,
+      videoService as never,
+      videoFinalizationService as never,
+      i18n,
+    );
 
     // Act
     const result = await controller.requestChallenge({ phoneNumber: '09123456789' });

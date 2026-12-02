@@ -22,9 +22,18 @@ import { AppHttpException } from '#errors/app-http.exception.js';
 import { ErrorCode } from '#errors/error.code.js';
 import { I18nService } from '@nestjs/i18n';
 
-import { challengeIdempotentOptions } from './enrollments.idempotency.js';
+import {
+  challengeIdempotentOptions,
+  videoChallengeIdempotentOptions,
+  videoFinalizeIdempotentOptions,
+  videoIntentIdempotentOptions,
+} from './enrollments.idempotency.js';
 import type { ChallengeRequestBody, VerifyRequestBody } from './enrollments.schema.js';
-import { challengeRequestSchema, verifyRequestSchema } from './enrollments.schema.js';
+import {
+  challengeRequestSchema,
+  verifyRequestSchema,
+  videoPublicIdSchema,
+} from './enrollments.schema.js';
 import {
   birthDateStepSchema,
   fullNameStepSchema,
@@ -33,7 +42,7 @@ import {
   passwordStepSchema,
   referralCodeStepSchema,
   usernameStepSchema,
-  videoVerificationStepSchema,
+  videoUploadIntentSchema,
 } from './enrollments.schema.js';
 import type {
   NationalCodeStepBody,
@@ -43,10 +52,12 @@ import type {
   UsernameStepBody,
   PasswordStepBody,
   OccupationStepBody,
-  VideoVerificationStepBody,
+  VideoUploadIntentBody,
   StepSubmissionResponse,
 } from './enrollments.schema.js';
 import { EnrollmentsService } from './services/enrollments.service.js';
+import { EnrollmentVideoService } from './services/enrollment-video.service.js';
+import { EnrollmentVideoFinalizationService } from './services/enrollment-video-finalization.service.js';
 import { EnrollmentAuthGuard } from './guards/enrollment-auth.guard.js';
 import { RequireEnrollmentScope } from './decorators/require-enrollment-scope.decorator.js';
 import { getEnrollmentId, getEnrollmentPublicId } from './context/enrollment-access.context.js';
@@ -61,7 +72,9 @@ import {
   SwaggerSubmitUsername,
   SwaggerSubmitPassword,
   SwaggerSubmitOccupation,
-  SwaggerSubmitVideoVerification,
+  SwaggerCreateEnrollmentVideoChallenge,
+  SwaggerCreateEnrollmentVideoUploadIntent,
+  SwaggerFinalizeEnrollmentVideoUpload,
   SwaggerGetEnrollmentProgress,
   SwaggerGetOccupationCatalog,
 } from './enrollments.swagger.js';
@@ -71,6 +84,8 @@ import {
 export class EnrollmentsController {
   constructor(
     private readonly enrollmentsService: EnrollmentsService,
+    private readonly enrollmentVideoService: EnrollmentVideoService,
+    private readonly enrollmentVideoFinalizationService: EnrollmentVideoFinalizationService,
     private readonly i18n: I18nService,
   ) {}
 
@@ -305,28 +320,62 @@ export class EnrollmentsController {
     return this.enrollmentsService.getOccupationCatalog();
   }
 
-  @Post(':publicId/step/video-verification')
+  @Post(':publicId/video-verification/challenges')
   @UseGuards(EnrollmentAuthGuard)
   @RequireEnrollmentScope('enrollment:advance')
+  @DeferredRateLimit()
   @Throttle({ short: EnrollmentsController.STEP_RATE_LIMIT })
+  @UseInterceptors(DeferredRateLimitInterceptor)
+  @Idempotent(videoChallengeIdempotentOptions)
   @Header('Cache-Control', 'no-store')
   @HttpCode(HttpStatus.OK)
-  @SwaggerSubmitVideoVerification()
-  async submitVideoVerification(
-    @Param('publicId') publicId: string,
-    @Body(new ZodValidationPipe(videoVerificationStepSchema)) _body: VideoVerificationStepBody,
-  ): Promise<StepSubmissionResponse> {
-    // Video key is set by the deferred upload flow; for now we just complete
-    // the step with an empty apply callback (the state machine handles the
-    // COMPLETED transition and PENDING_REVIEW status).
+  @SwaggerCreateEnrollmentVideoChallenge()
+  async createVideoVerificationChallenge(@Param('publicId') publicId: string) {
     const enrollmentId = this.assertOwnership(publicId);
-    return this.enrollmentsService.submitStep(
+    return this.enrollmentVideoService.createChallenge(enrollmentId);
+  }
+
+  @Post(':publicId/video-verification/challenges/:challengePublicId/upload-intent')
+  @UseGuards(EnrollmentAuthGuard)
+  @RequireEnrollmentScope('enrollment:advance')
+  @DeferredRateLimit()
+  @Throttle({ short: EnrollmentsController.STEP_RATE_LIMIT })
+  @UseInterceptors(DeferredRateLimitInterceptor)
+  @Idempotent(videoIntentIdempotentOptions)
+  @Header('Cache-Control', 'no-store')
+  @HttpCode(HttpStatus.OK)
+  @SwaggerCreateEnrollmentVideoUploadIntent()
+  async createVideoUploadIntent(
+    @Param('publicId') publicId: string,
+    @Param('challengePublicId', new ZodValidationPipe(videoPublicIdSchema))
+    challengePublicId: string,
+    @Body(new ZodValidationPipe(videoUploadIntentSchema)) body: VideoUploadIntentBody,
+  ) {
+    const enrollmentId = this.assertOwnership(publicId);
+    return this.enrollmentVideoService.createUploadIntent(
       enrollmentId,
-      'VIDEO_VERIFICATION',
-      new Date(),
-      () => {
-        // videoKey will be set by the deferred upload integration
-      },
+      challengePublicId,
+      body.contentType,
+      body.sizeBytes,
     );
+  }
+
+  @Post(':publicId/video-verification/upload-intents/:uploadIntentPublicId/finalize')
+  @UseGuards(EnrollmentAuthGuard)
+  @RequireEnrollmentScope('enrollment:advance')
+  @DeferredRateLimit()
+  @Throttle({ short: EnrollmentsController.STEP_RATE_LIMIT })
+  @UseInterceptors(DeferredRateLimitInterceptor)
+  @Idempotent(videoFinalizeIdempotentOptions)
+  @Header('Cache-Control', 'no-store')
+  @HttpCode(HttpStatus.OK)
+  @SwaggerFinalizeEnrollmentVideoUpload()
+  async finalizeVideoUpload(
+    @Param('publicId') publicId: string,
+    @Param('uploadIntentPublicId', new ZodValidationPipe(videoPublicIdSchema))
+    uploadIntentPublicId: string,
+  ) {
+    const enrollmentId = this.assertOwnership(publicId);
+    return this.enrollmentVideoFinalizationService.finalize(enrollmentId, uploadIntentPublicId);
   }
 }
