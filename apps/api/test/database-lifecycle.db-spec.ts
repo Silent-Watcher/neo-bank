@@ -14,7 +14,7 @@ import type { TestPostgres } from './testcontainers.js';
 // Enrollment coverage — it lives in its own file so the enrollment suite
 // stays about the data model (DEFERRED _060 entry 2, Wave 31 CR-07).
 
-let postgres: TestPostgres;
+let postgres: TestPostgres | undefined;
 let databaseUrl: string;
 
 beforeAll(async () => {
@@ -25,7 +25,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await postgres.stop();
+  await postgres?.stop();
 });
 
 describe('Database pool lifecycle (ADR-034)', () => {

@@ -4,6 +4,8 @@ import { ThrottlerStorage, ThrottlerStorageService } from '@nestjs/throttler';
 
 import { BaseEntity } from '#database/base.entity.js';
 import { Enrollment } from '#modules/enrollments/entities/enrollment.entity.js';
+import { EnrollmentVideoChallenge } from '#modules/enrollments/entities/enrollment-video-challenge.entity.js';
+import { EnrollmentVideoUploadIntent } from '#modules/enrollments/entities/enrollment-video-upload-intent.entity.js';
 import { Occupation } from '#modules/enrollments/entities/occupation.entity.js';
 import {
   buildRuntimeMikroOrmOptions,
@@ -34,7 +36,13 @@ export function createProbeApp(databaseUrl: string) {
       builder.overrideProvider(MIKRO_ORM_MODULE_OPTIONS).useValue({
         driver: PostgreSqlDriver,
         ...buildRuntimeMikroOrmOptions(databaseUrl, DATABASE_POOL_MAX_DEFAULT),
-        entities: [BaseEntity, Enrollment, Occupation],
+        entities: [
+          BaseEntity,
+          Enrollment,
+          EnrollmentVideoChallenge,
+          EnrollmentVideoUploadIntent,
+          Occupation,
+        ],
         autoLoadEntities: false,
       });
       // Redis keeps the validation-only placeholder from env/.env.db-test,

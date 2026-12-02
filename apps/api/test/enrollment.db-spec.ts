@@ -33,7 +33,7 @@ import type { TestPostgres } from './testcontainers.js';
 // the pool-lifecycle coverage lives in test/database-lifecycle.db-spec.ts;
 // the migration-replay parity lives in test/migrations-parity.db-spec.ts.
 
-let postgres: TestPostgres;
+let postgres: TestPostgres | undefined;
 let databaseUrl: string;
 
 // PostgreSQL uuid textual form: version nibble fixed at 7, RFC 4122 variant
@@ -78,7 +78,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await postgres.stop();
+  await postgres?.stop();
 });
 
 // Distinct phones per test keep the constraint tests independent within the

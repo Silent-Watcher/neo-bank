@@ -24,7 +24,7 @@ import { startTestPostgres, type TestPostgres } from './testcontainers.js';
 // throttler and report Redis degraded without needing it, so Redis is
 // never contacted here.
 
-let postgres: TestPostgres;
+let postgres: TestPostgres | undefined;
 let databaseUrl: string;
 
 beforeAll(async () => {
@@ -32,7 +32,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await postgres.stop();
+  await postgres?.stop();
 });
 
 function overrideDatabaseUrl(builder: TestingModuleBuilder, url: string): void {
