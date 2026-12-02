@@ -12,6 +12,7 @@ import {
 import { rateLimitEnvSchema } from './schema/rate-limit.env.js';
 import { isRedisSocketTimeoutInvalid, redisEnvSchema } from './schema/redis.env.js';
 import { isCorsOriginRequiredInProduction, serverEnvSchema } from './schema/server.env.js';
+import { videoStorageEnvSchema } from './schema/video-storage.env.js';
 
 export const envSchema = z
   .object({
@@ -23,6 +24,7 @@ export const envSchema = z
     ...enrollmentsEnvSchema.shape,
     ...idempotencyEnvSchema.shape,
     ...memoryProtectionEnvSchema.shape,
+    ...videoStorageEnvSchema.shape,
   })
   .superRefine((env, ctx) => {
     if (isCorsOriginRequiredInProduction(env)) {

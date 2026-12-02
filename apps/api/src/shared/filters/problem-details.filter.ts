@@ -42,6 +42,7 @@ interface NormalizedException {
   status: number;
   code: ErrorCode;
   detail: string;
+  headers?: Readonly<Record<string, string>>;
   error?: Error;
 }
 
@@ -101,6 +102,7 @@ export function normalizeHttpException(exception: unknown, i18n: I18nService): N
       status: exception.getStatus(),
       code: exception.code,
       detail: detailFromHttpException(exception),
+      headers: exception.headers,
     };
   }
 
@@ -212,11 +214,12 @@ export class ProblemDetailsFilter implements ExceptionFilter {
     // hash: the en/fa problem bodies are distinct representations.
     reply.header('ETag', weakEtagFor(JSON.stringify(problem), this.i18nContext.locale));
 
-    reply
-      .status(normalized.status)
-      .header('content-type', 'application/problem+json')
-      .header(X_REQUEST_ID_HEADER, problem.requestId)
-      .send(problem);
+    reply.status(normalized.status).header('content-type', 'application/problem+json');
+    reply.header(X_REQUEST_ID_HEADER, problem.requestId);
+    for (const [name, value] of Object.entries(normalized.headers ?? {})) {
+      reply.header(name, value);
+    }
+    reply.send(problem);
 
     if (normalized.status >= HttpStatus.INTERNAL_SERVER_ERROR && normalized.error !== undefined) {
       // Unexpected server errors carry the original exception and stack for

@@ -3,6 +3,10 @@ import { z } from 'zod';
 
 import { ENROLLMENT_STEP_FIELD_MAX_LENGTHS } from '#modules/enrollments/enrollments.enums.js';
 import {
+  ENROLLMENT_VIDEO_CONTENT_TYPES,
+  ENROLLMENT_VIDEO_MAX_SIZE_BYTES,
+} from '#modules/enrollments/enrollment-video.constants.js';
+import {
   FULL_NAME_PATTERN,
   NATIONAL_CODE_PATTERN,
   PASSWORD_ALLOWED_RE,
@@ -276,10 +280,21 @@ export const occupationStepSchema = z
   .strict();
 export type OccupationStepBody = z.infer<typeof occupationStepSchema>;
 
-// Video Verification: no client payload; the server records the storage reference.
-// Strict empty body schema for the step that completes the form.
-export const videoVerificationStepSchema = z.object({}).strict();
-export type VideoVerificationStepBody = z.infer<typeof videoVerificationStepSchema>;
+export const videoUploadIntentSchema = z
+  .object({
+    contentType: z.enum(ENROLLMENT_VIDEO_CONTENT_TYPES, {
+      error: i18nIssueMessage('validation.videoContentType'),
+    }),
+    sizeBytes: z
+      .number({ error: i18nIssueMessage('validation.videoSize') })
+      .int(i18nIssueMessage('validation.videoSize'))
+      .min(1, i18nIssueMessage('validation.videoSize'))
+      .max(ENROLLMENT_VIDEO_MAX_SIZE_BYTES, i18nIssueMessage('validation.videoSize')),
+  })
+  .strict();
+export type VideoUploadIntentBody = z.infer<typeof videoUploadIntentSchema>;
+
+export const videoPublicIdSchema = z.uuid();
 
 // ---- JSON Schema constants for Swagger documentation ----
 
@@ -293,7 +308,7 @@ export const referralCodeStepJsonSchema = toJsonSchemaObject(referralCodeStepSch
 export const usernameStepJsonSchema = toJsonSchemaObject(usernameStepSchema);
 export const passwordStepJsonSchema = toJsonSchemaObject(passwordStepSchema);
 export const occupationStepJsonSchema = toJsonSchemaObject(occupationStepSchema);
-export const videoVerificationStepJsonSchema = toJsonSchemaObject(videoVerificationStepSchema);
+export const videoUploadIntentJsonSchema = toJsonSchemaObject(videoUploadIntentSchema);
 
 export interface StepSubmissionResponse {
   publicId: string;

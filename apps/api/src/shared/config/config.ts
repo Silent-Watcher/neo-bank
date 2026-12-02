@@ -8,6 +8,7 @@ import memoryProtectionConfig from './memory-protection.config.js';
 import rateLimitConfig from './rate-limit.config.js';
 import redisConfig from './redis.config.js';
 import serverConfig from './server.config.js';
+import videoStorageConfig from './video-storage.config.js';
 
 export const configModule = ConfigModule.forRoot({
   isGlobal: true,
@@ -21,5 +22,6 @@ export const configModule = ConfigModule.forRoot({
     enrollmentsConfig,
     idempotencyConfig,
     memoryProtectionConfig,
+    videoStorageConfig,
   ],
 });
