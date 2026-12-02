@@ -1,4 +1,5 @@
 import { HttpStatus } from '@nestjs/common';
+import type { ExecutionContext } from '@nestjs/common';
 import type { IdempotentOptions } from '@nestjs/idempotency';
 
 import idempotencyConfig from '#config/idempotency.config.js';
@@ -119,4 +120,77 @@ export const challengeIdempotentOptions: IdempotentOptions = {
   scope: challengeScope,
   fingerprint: challengeFingerprint,
   storeIf: challengeStoreIf,
+};
+
+interface VideoIdempotencyRequest {
+  params?: Record<string, unknown>;
+}
+
+const VIDEO_IDEMPOTENCY_RECORD_TTL = '24h';
+const VIDEO_INTENT_IDEMPOTENCY_RECORD_TTL = '8m';
+const VIDEO_IDEMPOTENCY_LOCK_TTL = '60s';
+const VIDEO_IDEMPOTENCY_RETRY_AFTER = '1s';
+
+export const videoChallengeIdempotentOptions: IdempotentOptions = {
+  required: true,
+  ttl: VIDEO_IDEMPOTENCY_RECORD_TTL,
+  lockTtl: VIDEO_IDEMPOTENCY_LOCK_TTL,
+  retryAfter: VIDEO_IDEMPOTENCY_RETRY_AFTER,
+  scope: (_payload: unknown, context: ExecutionContext) => {
+    const request = context.switchToHttp().getRequest<VideoIdempotencyRequest>();
+    return String(request.params?.publicId ?? '');
+  },
+  fingerprint: (_payload: unknown, context: ExecutionContext) => {
+    const request = context.switchToHttp().getRequest<VideoIdempotencyRequest>();
+    return String(request.params?.publicId ?? '');
+  },
+  storeIf: (status: number) =>
+    status < HttpStatus.INTERNAL_SERVER_ERROR &&
+    status !== HttpStatus.TOO_MANY_REQUESTS &&
+    status !== HttpStatus.CONFLICT,
+};
+
+export const videoIntentIdempotentOptions: IdempotentOptions = {
+  required: true,
+  ttl: VIDEO_INTENT_IDEMPOTENCY_RECORD_TTL,
+  lockTtl: VIDEO_IDEMPOTENCY_LOCK_TTL,
+  retryAfter: VIDEO_IDEMPOTENCY_RETRY_AFTER,
+  scope: (_payload: unknown, context: ExecutionContext) => {
+    const request = context.switchToHttp().getRequest<VideoIdempotencyRequest>();
+    return String(request.params?.publicId ?? '');
+  },
+  fingerprint: (payload: unknown, context: ExecutionContext) => {
+    const request = context.switchToHttp().getRequest<VideoIdempotencyRequest>();
+    return JSON.stringify([
+      request.params?.publicId ?? '',
+      request.params?.challengePublicId ?? '',
+      payload,
+    ]);
+  },
+  storeIf: (status: number) =>
+    status < HttpStatus.INTERNAL_SERVER_ERROR &&
+    status !== HttpStatus.TOO_MANY_REQUESTS &&
+    status !== HttpStatus.CONFLICT,
+};
+
+export const videoFinalizeIdempotentOptions: IdempotentOptions = {
+  required: true,
+  ttl: VIDEO_IDEMPOTENCY_RECORD_TTL,
+  lockTtl: VIDEO_IDEMPOTENCY_LOCK_TTL,
+  retryAfter: VIDEO_IDEMPOTENCY_RETRY_AFTER,
+  scope: (_payload: unknown, context: ExecutionContext) => {
+    const request = context.switchToHttp().getRequest<VideoIdempotencyRequest>();
+    return String(request.params?.publicId ?? '');
+  },
+  fingerprint: (_payload: unknown, context: ExecutionContext) => {
+    const request = context.switchToHttp().getRequest<VideoIdempotencyRequest>();
+    return JSON.stringify([
+      request.params?.publicId ?? '',
+      request.params?.uploadIntentPublicId ?? '',
+    ]);
+  },
+  storeIf: (status: number) =>
+    status < HttpStatus.INTERNAL_SERVER_ERROR &&
+    status !== HttpStatus.TOO_MANY_REQUESTS &&
+    status !== HttpStatus.CONFLICT,
 };

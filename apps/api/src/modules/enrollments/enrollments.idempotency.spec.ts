@@ -24,7 +24,10 @@ vi.mock('#config/env/env.config.js', () => ({
   },
 }));
 
-import { challengeIdempotentOptions } from './enrollments.idempotency.js';
+import {
+  challengeIdempotentOptions,
+  videoFinalizeIdempotentOptions,
+} from './enrollments.idempotency.js';
 
 const TEST_SECRET = '2222222222222222222222222222222222222222222222222222222222222222';
 const scope = challengeIdempotentOptions.scope as (request: { body?: unknown }) => Promise<string>;
@@ -141,5 +144,17 @@ describe('enrollments idempotency options (ADR-039)', () => {
       // appear in the decorator options.
       expect(JSON.stringify(challengeIdempotentOptions)).not.toContain(TEST_SECRET);
     });
+  });
+});
+
+describe('video finalization idempotency outcomes', () => {
+  it('does not cache transient conflicts, throttles, or server failures', () => {
+    const shouldStore = videoFinalizeIdempotentOptions.storeIf as (status: number) => boolean;
+
+    expect(shouldStore(200)).toBe(true);
+    expect(shouldStore(422)).toBe(true);
+    expect(shouldStore(409)).toBe(false);
+    expect(shouldStore(429)).toBe(false);
+    expect(shouldStore(503)).toBe(false);
   });
 });
